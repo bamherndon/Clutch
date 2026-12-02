@@ -7,7 +7,7 @@ import { fromHeader } from '../../src/tenancy/resolver';
 import { TenantConfig, TenantContext } from '../../src/tenancy/tenant';
 import { bodyOf, makeEvent } from '../helpers/event';
 
-const fakeClient = {} as HeartlandApiClient;
+const fakeClient = { marker: 'fake' } as unknown as HeartlandApiClient;
 const clientFactory = () => fakeClient;
 
 /** One multi-tenant item handler, recording the context of each call. */
@@ -85,7 +85,13 @@ describe('createItemLambda', () => {
     expect(body.status).toBe('ok');
     expect(body.tenantId).toBe('otherstore');
     expect(handler.tenantIds).toEqual(['otherstore', 'bamherndon']);
-    expect(handler.calls[0].context.heartland).toBe(fakeClient);
+    // The registry wraps the factory's client for the 401 reload path
+    // (ADR-0008), so this reads through the wrapper rather than comparing
+    // identity.
+    expect(
+      (handler.calls[0].context.heartland as unknown as { marker: string })
+        .marker
+    ).toBe('fake');
   });
 
   it('hands the handler a normalized, camelCased payload', async () => {

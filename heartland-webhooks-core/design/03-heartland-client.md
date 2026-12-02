@@ -71,6 +71,9 @@ rather than a real client; see
 Grouped by the automations that drove each method in:
 
 **Sales**
+- `getTicket(ticketId)` — `GET /api/sales/tickets/{id}`, the authoritative record behind a
+  `sales_transaction_completed` trigger. Returns the ticket *without* its lines: Heartland
+  exposes those as a separate resource, so a caller that needs them pays for a second call.
 - `getTicketLines(ticketId)` — `per_page=500`, enough for any realistic till ticket in one call.
 
 **Inventory**

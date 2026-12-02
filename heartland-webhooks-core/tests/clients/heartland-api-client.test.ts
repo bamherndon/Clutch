@@ -38,6 +38,16 @@ describe('DefaultHeartlandApiClient — request shaping', () => {
     expect(optsOf().api).toBe('Heartland API');
   });
 
+  it('builds the single-ticket URL', async () => {
+    await client().getTicket(117060);
+    expect(urlOf()).toBe(
+      'https://bamherndon.retail.heartland.us/api/sales/tickets/117060'
+    );
+    // A read: nothing is sent, so nothing can be written by accident.
+    expect(optsOf().method).toBeUndefined();
+    expect(optsOf().body).toBeUndefined();
+  });
+
   it('builds the ticket lines URL', async () => {
     await client().getTicketLines(7);
     expect(urlOf()).toContain('/api/sales/tickets/7/lines');
