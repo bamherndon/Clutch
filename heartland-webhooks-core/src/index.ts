@@ -1,28 +1,21 @@
 /**
  * heartland-webhooks-core
  *
- * Tenant-agnostic Heartland Retail webhook transport: receiving, parsing,
- * tenant routing, and the REST client. Business logic belongs in the
- * TransactionHandler / ItemHandler implementations a caller injects.
+ * Tenant-agnostic Heartland Retail webhook transport: the **receiver** that
+ * turns an untrusted trigger into a validated record on a queue, plus the
+ * tenancy layer, the REST client, and the queue contract the dispatcher reads.
+ *
+ * Business logic lives in a `TransactionHandler` / `ItemHandler`, which runs in
+ * the dispatcher rather than here
+ * ([ADR-0007](../design/adr/0007-asynchronous-processing-with-dlqs.md)).
  */
 
 // Models
-export {
-  HeartlandTransaction,
-  HeartlandTransactionType,
-  TransactionKind,
-  classifyTransaction,
-  summarizeTransaction,
-} from './model/transaction';
-export {
-  HeartlandItemCreatedPayload,
-  HeartlandItemCustomFields,
-} from './model/item';
+export { HeartlandItemCustomFields } from './model/item';
 
 // Parsing
 export { ParseResult, parseOk, parseError } from './parsing/result';
-export { parseTransactionBody } from './parsing/transaction-parser';
-export { parseItemCreatedBody } from './parsing/item-parser';
+export { Trigger, parseTrigger } from './parsing/trigger';
 export {
   UnknownRecord,
   isRecord,
@@ -35,7 +28,7 @@ export {
   getRecordOrNull,
 } from './parsing/json';
 
-// Plugin contract
+// Handler contract — implemented by business logic, invoked by the dispatcher
 export {
   TransactionHandler,
   ItemHandler,
@@ -76,6 +69,7 @@ export {
   TenantRegistry,
   TenantRegistryOptions,
   HeartlandClientFactory,
+  CredentialRefusedError,
 } from './tenancy/registry';
 export {
   TenantResolver,
@@ -87,20 +81,38 @@ export {
   firstOf,
 } from './tenancy/resolver';
 
-// Lambda entrypoint factories
+// Receiver entrypoint factories
+export { ReceiverOptions } from './lambda/receiver';
 export {
-  createTransactionLambda,
-  TransactionLambdaOptions,
-} from './lambda/create-transaction-lambda';
+  createTransactionReceiver,
+  TransactionReceiverOptions,
+} from './lambda/create-transaction-receiver';
 export {
-  createItemLambda,
-  ItemLambdaOptions,
-} from './lambda/create-item-lambda';
+  createItemReceiver,
+  ItemReceiverOptions,
+} from './lambda/create-item-receiver';
 export {
   WebhookResponseBody,
   WebhookStatus,
   webhookResponse,
 } from './lambda/response';
+
+// Fetching — the authoritative read that validates a trigger
+export {
+  FetchOutcome,
+  FetchPolicy,
+  RecordFetcher,
+  createItemFetcher,
+  createTransactionFetcher,
+  createRecordFetchers,
+} from './fetching/record-fetcher';
+
+// Envelope logging
+export {
+  DEFAULT_HEADER_VALUE_ALLOWLIST,
+  DescribeEnvelopeOptions,
+  describeEnvelope,
+} from './logging/envelope';
 
 // Clients
 export {
@@ -126,6 +138,15 @@ export {
 export {
   requestJson,
   JsonRequestOptions,
+  HttpError,
+  HttpTimeoutError,
+  HttpMethod,
+  RetryPolicy,
+  RECEIVER_RETRY_POLICY,
+  HANDLER_RETRY_POLICY,
+  NO_RETRY,
+  DEFAULT_TIMEOUT_MS,
+  isUnauthorized,
   buildUrl,
   buildQueryString,
   QueryParams,

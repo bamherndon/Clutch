@@ -1,5 +1,22 @@
 /**
- * Heartland custom item fields, camelCased from the snake_case the API sends.
+ * The BAM-mandated custom item fields, in the API's own spelling.
+ *
+ * **One definition, shared by every module** ([ADR-0005](../../../design/adr/0005-assume-bam-item-schema.md),
+ * [invariant 9](../../../design/03-invariants.md)): add a field here rather than
+ * reaching into `custom` with a string literal downstream.
+ *
+ * `snake_case`, because this describes what `InventoryItem.custom` actually
+ * contains. It used to be camelCase, which was correct while the webhook
+ * payload parser mapped the names on the way in; with handlers taking the API
+ * record verbatim ([ADR-0006](../../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md))
+ * there is no mapping step left, so the camelCase spelling described a shape
+ * that never existed at runtime — `custom.subDepartment` read `undefined` while
+ * the value sat in `custom.sub_department`, and the index signature below made
+ * that a silent `undefined` rather than a type error.
+ *
+ * Every field is optional on purpose, and that is not pessimism about the
+ * corporate mandate: a mandated field can still be blank on an individual item.
+ * Code that needs one checks and reports rather than assuming.
  */
 export interface HeartlandItemCustomFields {
   upc?: string;
@@ -9,74 +26,12 @@ export interface HeartlandItemCustomFields {
   retired?: string;
   category?: string;
   department?: string;
-  launchDate?: string;
-  bamCategory?: string;
-  bricklinkId?: string;
-  taxCategory?: string;
-  subDepartment?: string;
-  retirementDate?: string;
-  [key: string]: unknown;
-}
-
-/**
- * Body of a Heartland `item_created` webhook, normalized to camelCase.
- *
- * @deprecated A webhook envelope, not a record
- * ([ADR-0006](../../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)).
- * Handlers take the API's `InventoryItem` now. Kept only because
- * `src/handlers/handler.ts` still types `ItemHandler` against it; deletable
- * once that contract flips to the API record (#18).
- *
- * Note this is *not* true of {@link HeartlandItemCustomFields} above, which is
- * the single definition of the BAM-mandated custom fields and is referenced by
- * `clients/heartland-types.ts`.
- */
-export interface HeartlandItemCreatedPayload {
-  id: number;
-  metadata?: Record<string, unknown> | null;
-  cost?: number | null;
-  price?: number | null;
-  description?: string;
-  allowFractionalQty?: boolean;
-  publicId?: string;
-  defaultLookupId?: number | null;
-  longDescription?: string;
-  custom?: HeartlandItemCustomFields | null;
-  active?: boolean;
-  createdAt?: string;
-  updatedAt?: string;
-  financialClassId?: number | null;
-  importBatchId?: number | null;
-  primaryVendorId?: number | null;
-  primaryBarcode?: string | null;
-  gridId?: number | null;
-  originalPrice?: number | null;
-  sortKey?: number | null;
-  metadataPrivate?: Record<string, unknown> | null;
-  importSetId?: number | null;
-  createdByUserId?: number | null;
-  promptForPrice?: boolean;
-  promptForDescription?: boolean;
-  useDynamicMargin?: boolean;
-  dynamicMargin?: number | null;
-  updatedByUserId?: number | null;
-  weight?: number | null;
-  width?: number | null;
-  height?: number | null;
-  depth?: number | null;
-  trackInventory?: boolean;
-  addOnForItemsMatchingFilter?: boolean;
-  addOnItemFilter?: string | null;
-  uuid?: string;
-  primaryImageId?: number | null;
-  defaultPriceListId?: number | null;
-  type?: string;
-  availableOnline?: boolean;
-  hasImages?: boolean | null;
-  weightUnit?: string | null;
-  widthUnit?: string | null;
-  heightUnit?: string | null;
-  depthUnit?: string | null;
-  productType?: string;
+  launch_date?: string;
+  bam_category?: string;
+  bricklink_id?: string;
+  tax_category?: string;
+  sub_department?: string;
+  retirement_date?: string;
+  /** A store's own extra custom fields stay reachable without being modelled. */
   [key: string]: unknown;
 }
