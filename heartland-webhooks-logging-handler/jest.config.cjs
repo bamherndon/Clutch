@@ -1,0 +1,17 @@
+// jest.config.cjs
+module.exports = {
+  preset: 'ts-jest',
+  testEnvironment: 'node',
+  testMatch: ['**/tests/**/*.test.ts'],
+  moduleFileExtensions: ['ts', 'js'],
+  rootDir: '.',
+  // No moduleNameMapper for `heartland-webhooks-core`, for the same reason the
+  // dispatcher has none: pointing the runtime at core's source while `tsc`
+  // still read its `dist/*.d.ts` would exercise one version of core and
+  // typecheck against another. The root build builds core first anyway.
+  collectCoverageFrom: ['src/**/*.ts'],
+  coveragePathIgnorePatterns: ['<rootDir>/src/index.ts'],
+  coverageDirectory: 'coverage',
+  coverageReporters: ['text', 'lcov'],
+  collectCoverage: true,
+};

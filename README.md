@@ -33,6 +33,7 @@ of the environment.
 | [`heartland-webhooks-core`](./heartland-webhooks-core) | Reusable, tenant-agnostic webhook receiving, parsing, tenant routing, and the Heartland REST client |
 | [`heartland-webhooks-dispatcher`](./heartland-webhooks-dispatcher) | The queue consumer: reads the records the receiver enqueued, attributes each to its tenant, and invokes the handler. Its own Lambda, so its own timeout |
 | [`heartland-webhooks-infrastructure`](./heartland-webhooks-infrastructure) | CDK constructs for the deployed pipeline — work queue, both DLQs, receiver throttling, alarms — plus the SQS-backed `EventPublisher` and tenant-safe webhook URL construction |
+| [`heartland-webhooks-logging-handler`](./heartland-webhooks-logging-handler) | Permanent diagnostic `TransactionHandler` / `ItemHandler` pair, deployed in live, that logs a record's shape — field names plus an allowlist of safe scalar values — and never the record itself |
 | [`design`](./design) | Top-level design record: the BAM ecosystem, module boundaries, invariants, roadmap, and system-wide ADRs. Prose only — nothing to build. Each module documents itself in its own `design/` folder |
 
 ## Architecture

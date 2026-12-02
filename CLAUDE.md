@@ -71,6 +71,9 @@ sync with a `package.json`; commit the lockfile alongside any dependency change.
   invariants that only hold at synthesis time — visibility timeout versus the dispatcher
   timeout, batch size 1, the asymmetric DLQs, and why the per-IP WAF rule rather than
   reserved concurrency is the primary throttle.
+- `heartland-webhooks-logging-handler` — a permanent diagnostic `TransactionHandler` /
+  `ItemHandler` pair, deployed in live indefinitely, that logs a record's field names plus
+  an allowlist of safe scalar values and never the record itself.
 
 ## Architecture
 
