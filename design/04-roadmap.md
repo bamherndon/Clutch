@@ -4,47 +4,61 @@ Sequencing, and the reasoning behind the order. Not dates.
 
 ## Where we are
 
-`heartland-webhooks-core` is implemented and tested: Heartland events arrive,
-get attributed to a tenant, get parsed, and reach a handler with an
-authenticated client. The event side of the system of record is done.
+The asynchronous rework (epic #14) and the deployment package (#19) are both
+done: a webhook is a trigger, not data
+([ADR-0006](adr/0006-webhook-is-a-trigger-api-is-truth.md)); receiving and
+handling are separate deployables with a queue between them
+([ADR-0007](adr/0007-asynchronous-processing-with-dlqs.md)); and
+`heartland-webhooks-infrastructure` describes the queue, both dead-letter
+queues, receiver throttling, and the alarms. What were items 1 and 2 of this
+roadmap are closed; see
+[heartland-webhooks-core/design/02-webhook-pipeline.md](../heartland-webhooks-core/design/02-webhook-pipeline.md)
+for the shape that landed.
+
+**Nothing has run yet.** Code-complete is not the same as verified: neither
+Lambda entry point is wired to a real function, `cdk synth` plus
+`aws-cdk-lib/assertions` is the whole verification story, and the receiver's
+authoritative fetch depends on `GET /api/sales/tickets/{id}`, whose response
+body Heartland does not document and which has never actually been called —
+the `Ticket` type was inferred. That gap is what items 1–3 below close.
 
 `OperationalHooks` remains the deployed system and is untouched. Nothing in
 Clutch is in production yet, so until cutover there is no migration pressure —
 only feature parity to reach.
 
-## 1 — The asynchronous rework
+## 1 — A logging handler ([#44](https://github.com/bamherndon/Clutch/issues/44))
 
-Split receiving from handling, with a queue between them, and stop trusting the
-webhook payload: the receiver extracts an id, reads the authoritative record
-from the Heartland API, and enqueues it; the handler runs in its own Lambda off
-the queue; failures at either stage land in a dead-letter queue
-([ADR-0006](adr/0006-webhook-is-a-trigger-api-is-truth.md),
-[ADR-0007](adr/0007-asynchronous-processing-with-dlqs.md)).
+A `TransactionHandler` / `ItemHandler` pair that does nothing but log the
+record it was given, down to field names. The cheapest instrument that proves
+the chain end to end — including, for the first time, whether `Ticket` and
+`InventoryItem` actually match what Heartland sends back.
 
-**Why first:** it changes the handler contract. Handlers consume an API record
-rather than a parsed webhook body, they own their own retries, and they must be
-idempotent because queue delivery is at-least-once. Porting business logic onto
-the old contract first would mean porting it twice.
+**Why first:** every other next step needs a handler to observe, and this one
+is deliberately incapable of mutating a real store while it does.
 
-It also retires the most expensive trade in the design — answering 200 and
-therefore losing anything that fails — which is worth having in place before
-real automations depend on it.
+## 2 — Live and shadow environments ([#45](https://github.com/bamherndon/Clutch/issues/45))
 
-## 2 — Deployment
+Two fully isolated stacks — separate queues, DLQs, Lambdas, Function URLs,
+CloudFront distributions, Web ACLs, and Heartland credentials — built from the
+same construct definitions. Both run the logging handler from #44 to start.
 
-A CDK app: a function URL per event type, the queue and both dead-letter queues,
-reserved concurrency for throttling (and CloudFront/WAF if per-IP limiting is
-wanted), IAM, secret storage, log retention, and the real `getToken`.
+**Why here:** shadow is the unblocker for three things at once — the Heartland
+probe ([#12](https://github.com/bamherndon/Clutch/issues/12), still blocked on
+finding a non-production target), observing a real `getTicket` response, and
+giving the integration suite in #46 something it is allowed to break.
 
-**Why here:** nothing ships without it. This is not a cutover — Clutch runs
-*alongside* `OperationalHooks`, which keeps doing what it already does.
+## 3 — Integration tests against shadow ([#46](https://github.com/bamherndon/Clutch/issues/46))
 
-One thing to confirm while building it: whether Heartland permits **two
-registered webhooks for the same event**, so Clutch and `OperationalHooks` can
-both receive while they coexist. If it does not, the two systems have to be
-sequenced rather than run side by side, which would change this plan.
+The first tests in this repo that can fail for a reason the unit tests cannot
+see: a real POST against a deployed receiver, a real queue, a real Heartland
+response. Not part of `npm run build` — it needs a deployed shadow environment
+and stays out of CI's hermetic build.
 
-## 3 — Scheduled work
+**Why here:** everything before this asserts against mocks of our own
+assumptions. This is where an inferred type (`Ticket`) either survives contact
+with a real response or gets corrected — the actual payoff of #44 and #45.
+
+## 4 — Scheduled work
 
 A runner for cron-driven jobs — `undersold-items`, `receive-open-orders`, and
 the reconciliation sweeps replication will need. Reuses the tenancy layer, not
@@ -56,7 +70,7 @@ missed webhook is permanent — and a throttled or disabled endpoint can lose a
 whole window of them. The predecessor's own jobs (`undersold-items`,
 `receive-open-orders`) can come across later; they are running where they are.
 
-## 4 — BrickLink connector
+## 5 — BrickLink connector
 
 The first new system, and the first real test of the ecosystem design: catalog
 translation, identity mapping (Heartland item ↔ BrickLink lot, per store), and
@@ -71,7 +85,7 @@ would do that `OperationalHooks` does not already do.
 Expect this one to change the module boundaries. That is the point of doing it
 before eBay and FB Marketplace.
 
-## 5 — eBay, then FB Marketplace
+## 6 — eBay, then FB Marketplace
 
 Repeat with the pattern BrickLink established. Each should be mostly connector
 work plus handler rules; if either requires changing core or the tenancy model,
@@ -98,5 +112,6 @@ the BrickLink pass under-generalized and that is worth an ADR.
 
 ## The order in one line
 
-Get the processing shape right, deploy it, make sync trustworthy, then get a
-BrickLink store live — and leave what already works alone.
+Get the processing shape right, deploy it, prove it actually works against a
+real Heartland instance, make sync trustworthy, then get a BrickLink store
+live — and leave what already works alone.

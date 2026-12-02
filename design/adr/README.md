@@ -4,8 +4,9 @@ Decisions that constrain more than one module. A decision affecting only one
 module belongs in that module's own `design/adr/`.
 
 Format: context, decision, consequences, alternatives considered. Once
-**Accepted**, an ADR is not edited except to mark it superseded — the record of
-what we used to think is the point.
+**Accepted**, an ADR is not edited — it is only marked superseded by a later
+ADR, or amended in place with a dated update note — the record of what we used
+to think is the point.
 
 | # | Decision | Status |
 | --- | --- | --- |
@@ -19,7 +20,13 @@ what we used to think is the point.
 | [0008](0008-handlers-own-state-idempotency-recovery.md) | Handlers own their state, idempotency, and recovery | Accepted |
 | [0009](0009-handler-specific-contexts.md) | Each handler declares the context it needs | Accepted |
 
-0006 and 0007 describe the target architecture. The `0.1.0` code is synchronous
-and trusts the payload; both ADRs say so, and the rework is tracked as issues.
+0006 and 0007 are implemented, as of the asynchronous rework (epic
+[#14](https://github.com/bamherndon/Clutch/issues/14)): a webhook is treated
+as a trigger, not data, and receiving is split from handling by a queue. See
+[heartland-webhooks-core/design/02-webhook-pipeline.md](../../heartland-webhooks-core/design/02-webhook-pipeline.md)
+for the shape that landed. Nothing has run against a real Heartland instance
+yet — that is the work tracked in [#44](https://github.com/bamherndon/Clutch/issues/44),
+[#45](https://github.com/bamherndon/Clutch/issues/45), and
+[#46](https://github.com/bamherndon/Clutch/issues/46).
 
 Module records: [`heartland-webhooks-core`](../../heartland-webhooks-core/design/adr/).
