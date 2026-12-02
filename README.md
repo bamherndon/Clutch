@@ -31,6 +31,7 @@ of the environment.
 | Package | Purpose |
 |---|---|
 | [`heartland-webhooks-core`](./heartland-webhooks-core) | Reusable, tenant-agnostic webhook receiving, parsing, tenant routing, and the Heartland REST client |
+| [`heartland-webhooks-dispatcher`](./heartland-webhooks-dispatcher) | The queue consumer: reads the records the receiver enqueued, attributes each to its tenant, and invokes the handler. Its own Lambda, so its own timeout |
 | [`design`](./design) | Top-level design record: the BAM ecosystem, module boundaries, invariants, roadmap, and system-wide ADRs. Prose only — nothing to build. Each module documents itself in its own `design/` folder |
 
 ## Architecture
@@ -101,13 +102,14 @@ as above, so a green local build means a green CI run.
 validates a trigger against the Heartland API and enqueues the authoritative record, and a
 separate dispatcher that runs the handler off the queue — is in progress. Landed so far:
 the versioned queue-message contract and the injected `EventPublisher` seam that keeps the
-AWS SDK out of core (`heartland-webhooks-core/src/publishing`). The pipeline itself still
-invokes handlers inline.
+AWS SDK out of core (`heartland-webhooks-core/src/publishing`); the handler contract that
+takes the Heartland API record; and `heartland-webhooks-dispatcher`, the queue consumer
+that invokes handlers. The receiver itself still invokes handlers inline, so nothing yet
+publishes to the queue the dispatcher reads.
 
 Still to come:
 
-- The receiver rework (trigger-only parse, authoritative fetch, enqueue) and the dispatcher
-  package that consumes the queue.
+- The receiver rework: trigger-only parse, authoritative fetch, enqueue.
 - A tenant package carrying the Bricks & Minifigs Herndon business logic, ported from
   `OperationalHooks` (transaction strategies, item image sourcing, GroupMe/BrickLink/Toyhouse
   clients).

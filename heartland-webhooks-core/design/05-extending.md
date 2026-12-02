@@ -52,7 +52,10 @@ Then register it once, alongside the tenants it serves:
 
 ```ts
 export const handler = createDispatcherLambda({
-  transactionHandler: new BamTransactionHandler(groupMe),  // one instance, every tenant
+  handlers: {
+    // one instance, every tenant
+    sales_transaction_completed: new BamTransactionHandler(groupMe),
+  },
   tenants: [
     { tenantId: 'bamherndon', baseUrl: herndonUrl,
       getToken: () => loadToken('bamherndon') },
@@ -61,6 +64,11 @@ export const handler = createDispatcherLambda({
   ],
 });
 ```
+
+`createDispatcherLambda` comes from
+[`heartland-webhooks-dispatcher`](../../heartland-webhooks-dispatcher/README.md),
+not from this package — the handler contract lives here, the queue consumer that
+honors it is its own deployable.
 
 `tenants` is configuration only. `getToken` may be omitted for a tenant whose
 handler never calls Heartland back — see
