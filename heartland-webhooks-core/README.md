@@ -176,6 +176,24 @@ a completed transaction and a created item are each one-time events. A future
 `item_updated` would change the same record repeatedly and this key would collapse
 distinct updates — that event needs a new key, not this one.
 
+### Fetching — the authoritative record
+- `RecordFetcher` / `FetchOutcome` — `found` / `not_found` / `failed`
+- `createTransactionFetcher(policy?)`, `createItemFetcher(policy?)`,
+  `createRecordFetchers(policy?)` — one fetcher per event type, the last keyed by event type
+- `FetchPolicy` — attempts, backoff, and a wall-clock budget, passed in rather than
+  imported so the receiver can use a short budget on the synchronous path and another
+  caller a patient one
+- `httpStatusOf(error)` — best-effort HTTP status of a rejected request
+
+The fetch *is* the validation: a trigger whose id does not resolve names nothing real
+([ADR-0006](../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)). `not_found` and
+`failed` stay distinct because the remedies differ — the first is the expected answer to a
+forged or stale trigger and is dropped, the second parks the trigger in the core DLQ. Like
+the publishing types above, **the pipeline in this version does not use these yet.**
+
+A transaction record is the ticket alone; its lines are left to the handler, which has its
+own patient budget and the same client.
+
 ### Tenancy
 - `TenantConfig` (what a deployment declares), `TenantContext` (what a handler receives),
   `TenantId`, `UnknownTenantError`
@@ -194,7 +212,12 @@ distinct updates — that event needs a new key, not this one.
 route templates and never populate `pathParameters`. Use `fromPathSegment` there.
 
 ### Parsing
-- `parseTransactionBody`, `parseItemCreatedBody` — return `ParseResult<T>`, never throw
+- `parseTrigger` — reads the record id out of a webhook body and nothing else. The body is
+  an untrusted trigger; the record is then read from the API
+  ([ADR-0006](../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)).
+- `parseTransactionBody`, `parseItemCreatedBody` — return `ParseResult<T>`, never throw.
+  **Retired**: they normalize a payload nothing consumes any more, and they go with the
+  synchronous entrypoints that still call them.
 - `isRecord`, `getString`, `getNumberOrNull`, … — typed readers for untrusted JSON. The
   `OrNull` variants preserve an explicit JSON `null`, which Heartland distinguishes from an
   absent field on several item fields.
@@ -206,7 +229,7 @@ route templates and never populate `pathParameters`. Use `fromPathSegment` there
 
 ### Clients
 - `HeartlandApiClient` / `DefaultHeartlandApiClient` — bound to one tenant's base URL and
-  token. Methods: `getTicketLines`, `getInventoryValues`, `getInventoryItem`,
+  token. Methods: `getTicket`, `getTicketLines`, `getInventoryValues`, `getInventoryItem`,
   `updateInventoryItem`, `updateInventoryItemImage`, `runReport`, `listPurchaseOrders`,
   `getPurchaseOrderLines`, `createReceipt`, `getReceiptByOrderId`, `addReceiptLine`,
   `createReceiptFromPurchaseOrder`, `completeReceipt`
@@ -233,6 +256,14 @@ receiver composition (#30) owns the public surface. Inside this package, import 
   id. `ConsoleLogger` suppresses `debug` unless constructed with `debugEnabled`, which
   keeps verbose per-line tracing in the code without flooding CloudWatch. Use `NoopLogger`
   in tests.
+- `describeEnvelope(event, options?)` — the fields worth logging about an inbound request.
+  Every header *name*, but values only for `options.headerValueAllowlist` (default:
+  `content-type`, `content-length`, `user-agent`, `x-amzn-trace-id`). Whatever
+  authentication scheme Heartland eventually offers will arrive as a header value, and an
+  allowlist does not have to be tightened when it does
+  ([ADR-0009](./design/adr/0009-log-header-names-allowlist-values.md)). The allowlist is a
+  parameter so a non-production deployment can widen it for the probe without production
+  inheriting that. Neither the body nor the query string is described.
 
 ## Testing
 

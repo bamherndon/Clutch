@@ -89,6 +89,11 @@ API's representation. The parsers stay `ParseResult`-returning and
 non-throwing ([ADR-0006](adr/0006-parse-results-not-exceptions.md)); they just
 have far less to do.
 
+`parseTrigger` in `src/parsing/trigger.ts` is that parser: one parser for both
+event types, since each body carries a numeric `id` at the top level. It also
+rejects a number that is not a usable id — `1e999` parses to `Infinity`, and an
+id goes straight into a request URL.
+
 ### Response statuses
 
 Always HTTP 200 ([ADR-0002](adr/0002-always-200.md)). `status` is still the field
