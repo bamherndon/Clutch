@@ -6,7 +6,8 @@
   "license": "MIT",
   "workspaces": [
     "heartland-webhooks-core",
-    "heartland-webhooks-dispatcher"
+    "heartland-webhooks-dispatcher",
+    "heartland-webhooks-infrastructure"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
