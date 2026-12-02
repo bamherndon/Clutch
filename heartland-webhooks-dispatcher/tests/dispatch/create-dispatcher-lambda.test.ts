@@ -14,7 +14,7 @@ import { PoisonMessage } from '../../src/dispatch/poison';
 import { MAX_DETAILS_BYTES } from '../../src/logging/outcome-details';
 import { RecordingLogger, makeEvent, makeRecord } from '../helpers/sqs';
 
-const fakeClient = {} as HeartlandApiClient;
+const fakeClient = { marker: 'fake' } as unknown as HeartlandApiClient;
 const clientFactory = () => fakeClient;
 const now = () => new Date('2026-11-26T12:00:10.000Z');
 
@@ -152,7 +152,13 @@ describe('createDispatcherLambda — the happy path', () => {
     expect(handler.calls[0].context.baseUrl).toBe(
       'https://bamherndon.retail.heartland.us'
     );
-    expect(handler.calls[0].context.heartland).toBe(fakeClient);
+    // The registry wraps the factory's client for the 401 reload path
+    // (ADR-0008), so this reads through the wrapper rather than comparing
+    // identity.
+    expect(
+      (handler.calls[0].context.heartland as unknown as { marker: string })
+        .marker
+    ).toBe('fake');
   });
 
   it('builds the tenant from the envelope, not a URL, and one instance serves both', async () => {

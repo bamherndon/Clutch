@@ -179,7 +179,14 @@ distinct updates — that event needs a new key, not this one.
 ### Tenancy
 - `TenantConfig` (what a deployment declares), `TenantContext` (what a handler receives),
   `TenantId`, `UnknownTenantError`
-- `TenantRegistry` — holds tenants, builds and memoizes their contexts
+- `TenantRegistry` — holds tenants, builds and memoizes their contexts.
+  `invalidate(tenantId)` drops a memoized context so the next request re-calls `getToken`.
+  The client in a context is wrapped: a 401 or 403 from Heartland invalidates, rebuilds,
+  and retries that one call once with a freshly loaded token, so a rotated token costs one
+  failed call per warm process instead of going unnoticed until the next cold start
+  ([ADR-0008](./design/adr/0008-reload-context-on-401.md)). A credential refused *after*
+  the reload raises `CredentialRefusedError` — the secret is wrong, not stale. Nothing
+  else may invalidate a context; a handler never sees the credential.
 - Resolvers: `fromPathSegment`, `fromPathParameter`, `fromHeader`, `fromQueryString`,
   `fixedTenant`, `firstOf`
 
@@ -207,6 +214,19 @@ route templates and never populate `pathParameters`. Use `fromPathSegment` there
   tenant packages can build their own clients (BrickLink, GroupMe) on the same base.
   `requestJson` takes either `token` (Bearer) or a pre-built `authorization` header for
   schemes like OAuth 1.0a.
+- `HttpError` / `HttpTimeoutError` — a non-2xx carries its `status` as a field (plus
+  `body`, `api`, and a normalized `retryAfterMs`), because both the retry loop and
+  token reload need to branch on it; a timeout is its own type naming the API, the budget,
+  and the endpoint. `isUnauthorized(err)` is the 401/403 test both use.
+- `RetryPolicy` with `RECEIVER_RETRY_POLICY` (fail fast; the default), `HANDLER_RETRY_POLICY`
+  (patient), and `NO_RETRY`. Retries apply to `GET` only — a Heartland write has no dedupe
+  key, so retrying one that was applied would double a receipt line. 401/403 are not retried
+  here either; that recovery is `TenantRegistry`'s (ADR-0008). A policy's `totalBudgetMs`
+  bounds the whole call and clamps each attempt's `timeoutMs` (10s by default).
+
+The error types and retry policies are **not re-exported from `src/index.ts` yet** — the
+receiver composition (#30) owns the public surface. Inside this package, import them from
+`./clients/http`.
 
 ### Logging
 - `Logger`, `ConsoleLogger`, `NoopLogger`. Core tags lines with the event type and tenant

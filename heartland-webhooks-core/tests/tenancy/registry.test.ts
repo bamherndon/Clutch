@@ -2,7 +2,11 @@ import { HeartlandApiClient } from '../../src/clients/heartland-api-client';
 import { TenantRegistry } from '../../src/tenancy/registry';
 import { TenantConfig, UnknownTenantError } from '../../src/tenancy/tenant';
 
-const fakeClient = {} as HeartlandApiClient;
+const emptyTicketLines = { results: [], total: 0 };
+
+const fakeClient = {
+  getTicketLines: async () => emptyTicketLines,
+} as unknown as HeartlandApiClient;
 const clientFactory = () => fakeClient;
 
 function tenant(
@@ -50,7 +54,11 @@ describe('TenantRegistry', () => {
     const context = await registry.context('bamherndon');
     expect(context.tenantId).toBe('bamherndon');
     expect(context.baseUrl).toBe('https://bamherndon.retail.heartland.us');
-    expect(context.heartland).toBe(fakeClient);
+    // Not an identity check: the client is wrapped for the 401 reload path
+    // (ADR-0008), so what matters is that calls reach the factory's client.
+    await expect(context.heartland.getTicketLines(1)).resolves.toEqual(
+      emptyTicketLines
+    );
   });
 
   it('passes each tenant its own base URL and token to the client factory', async () => {
