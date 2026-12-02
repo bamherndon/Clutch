@@ -8,6 +8,37 @@ export interface PaginatedResponse<T> {
 }
 
 /**
+ * Ticket from `GET /api/sales/tickets/{ticket_id}` ("Retrieve a ticket").
+ *
+ * This is the authoritative record behind a `sales_transaction_completed`
+ * trigger ([ADR-0006](../../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)),
+ * and the shape that reaches a handler — not the webhook body.
+ *
+ * **Lines are not included.** Heartland exposes them as a separate resource
+ * ({@link TicketLinesResponse}), so a caller that needs them pays for a second
+ * call. Only the fields we read are modelled; the index signature covers the
+ * rest, and the names stay `snake_case` because a ticket object can be sent
+ * back on an update (`design/04-conventions.md`).
+ */
+export interface Ticket {
+  id: number;
+  /** Ticket, Return, … — the same vocabulary the webhook envelope used. */
+  type?: string;
+  status?: string;
+  public_id?: string;
+  external_id?: string | null;
+  total?: number;
+  original_subtotal?: number;
+  total_discounts?: number;
+  total_item_qty?: number;
+  customer_id?: number | null;
+  source_location_id?: number | null;
+  station_id?: number | null;
+  completed_at?: string | null;
+  [key: string]: unknown;
+}
+
+/**
  * Ticket line from `GET /api/sales/tickets/{ticket_id}/lines`.
  */
 export interface TicketLine {
