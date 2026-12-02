@@ -84,8 +84,9 @@ export function createTransactionLambda(
       };
     },
     handlerName: (handler) => handler.name,
-    supports: (handler, tx) =>
-      handler.supports ? handler.supports(tx, classifyTransaction(tx)) : true,
+    // `supports()` takes the record alone now and belongs in the dispatcher
+    // (#17); this keeps the 0.1.0 receiver compiling until #30 moves it.
+    supports: (handler, tx) => (handler.supports ? handler.supports(tx) : true),
     invoke: (handler, tx, context) => handler.handleTransaction(tx, context),
   });
 }

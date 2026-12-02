@@ -53,7 +53,7 @@ the `TenantContext` argument, never from constructor state or `process.env`.
 ```ts
 import {
   TransactionHandler,
-  HeartlandTransaction,
+  HeartlandRecord,
   TenantContext,
   WebhookOutcome,
 } from 'heartland-webhooks-core';
@@ -61,17 +61,18 @@ import {
 export class InventoryCheckHandler implements TransactionHandler {
   readonly name = 'inventory-checks';
 
-  supports(tx: HeartlandTransaction): boolean {
-    return tx.type === 'Ticket' || tx.type === 'Return';
+  supports(record: HeartlandRecord): boolean {
+    return record.type === 'Ticket' || record.type === 'Return';
   }
 
   async handleTransaction(
-    tx: HeartlandTransaction,
+    record: HeartlandRecord,
     { heartland, logger }: TenantContext
   ): Promise<WebhookOutcome> {
-    const lines = await heartland.getTicketLines(tx.id);
+    const ticket = record as unknown as Ticket;
+    const lines = await heartland.getTicketLines(ticket.id);
     logger.info(`checking ${lines.results.length} lines`);
-    // …domain logic…
+    // …domain logic, idempotent by construction…
     return { ok: true, details: { checked: lines.results.length } };
   }
 }
@@ -80,11 +81,23 @@ export class InventoryCheckHandler implements TransactionHandler {
 Dependencies that are the same for every tenant (a shared HTTP client, a feature flag) can
 go in the constructor. Anything that differs per store comes from the context.
 
-- `supports` is optional; omitting it means "handles everything". It runs *before* the
-  tenant context is built, so an unsupported event costs no secret load.
+- **The input is the Heartland API record**, `snake_case` and verbatim — not the webhook
+  body. Core does not reshape it, because those objects are sent back to Heartland on
+  updates; a handler that knows the shape narrows it on the first line.
+- **Idempotency is required.** A handler runs off a queue with at-least-once delivery, so
+  the same record will reach it twice. Prefer actions that are naturally idempotent.
+- `supports` is optional; omitting it means "handles everything". It runs in the dispatcher
+  with the full record available, so it can filter on any field — but it gets no context
+  and must do no I/O.
 - Returning nothing means success. Returning `{ ok: false, details }` reports a business
-  failure, and `details` is echoed into the response body.
-- Throwing is caught, logged, and reported as `status: "error"`.
+  failure, and `details` is logged (capped at 8 KB) rather than returned to Heartland.
+- **Throwing asks for redelivery.** The handler owns its retries; throwing once they are
+  exhausted is how a record reaches the handler dead-letter queue.
+
+Handlers run in the dispatcher package, not in this one — see
+[`heartland-webhooks-dispatcher`](../heartland-webhooks-dispatcher/README.md) for how they
+are wired to a queue, and
+[design/05 — Extending core](design/05-extending.md#1-write-a-handler) for the full rules.
 
 ## What core guarantees
 
@@ -134,7 +147,7 @@ line instead of surfacing later as a confusing auth error.
 - `createItemLambda(options)` — `item_created` entrypoint
 
 ### Handler contract
-- `TransactionHandler`, `ItemHandler`, `WebhookOutcome`
+- `TransactionHandler`, `ItemHandler`, `WebhookOutcome`, `HeartlandRecord`
 
 ### Publishing — the receiver → dispatcher contract
 - `QueueMessage`, `ParkedTrigger`, `QUEUE_SCHEMA_VERSION`, `QueueEventType`
@@ -163,10 +176,35 @@ a completed transaction and a created item are each one-time events. A future
 `item_updated` would change the same record repeatedly and this key would collapse
 distinct updates — that event needs a new key, not this one.
 
+### Fetching — the authoritative record
+- `RecordFetcher` / `FetchOutcome` — `found` / `not_found` / `failed`
+- `createTransactionFetcher(policy?)`, `createItemFetcher(policy?)`,
+  `createRecordFetchers(policy?)` — one fetcher per event type, the last keyed by event type
+- `FetchPolicy` — attempts, backoff, and a wall-clock budget, passed in rather than
+  imported so the receiver can use a short budget on the synchronous path and another
+  caller a patient one
+- `httpStatusOf(error)` — best-effort HTTP status of a rejected request
+
+The fetch *is* the validation: a trigger whose id does not resolve names nothing real
+([ADR-0006](../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)). `not_found` and
+`failed` stay distinct because the remedies differ — the first is the expected answer to a
+forged or stale trigger and is dropped, the second parks the trigger in the core DLQ. Like
+the publishing types above, **the pipeline in this version does not use these yet.**
+
+A transaction record is the ticket alone; its lines are left to the handler, which has its
+own patient budget and the same client.
+
 ### Tenancy
 - `TenantConfig` (what a deployment declares), `TenantContext` (what a handler receives),
   `TenantId`, `UnknownTenantError`
-- `TenantRegistry` — holds tenants, builds and memoizes their contexts
+- `TenantRegistry` — holds tenants, builds and memoizes their contexts.
+  `invalidate(tenantId)` drops a memoized context so the next request re-calls `getToken`.
+  The client in a context is wrapped: a 401 or 403 from Heartland invalidates, rebuilds,
+  and retries that one call once with a freshly loaded token, so a rotated token costs one
+  failed call per warm process instead of going unnoticed until the next cold start
+  ([ADR-0008](./design/adr/0008-reload-context-on-401.md)). A credential refused *after*
+  the reload raises `CredentialRefusedError` — the secret is wrong, not stale. Nothing
+  else may invalidate a context; a handler never sees the credential.
 - Resolvers: `fromPathSegment`, `fromPathParameter`, `fromHeader`, `fromQueryString`,
   `fixedTenant`, `firstOf`
 
@@ -174,7 +212,12 @@ distinct updates — that event needs a new key, not this one.
 route templates and never populate `pathParameters`. Use `fromPathSegment` there.
 
 ### Parsing
-- `parseTransactionBody`, `parseItemCreatedBody` — return `ParseResult<T>`, never throw
+- `parseTrigger` — reads the record id out of a webhook body and nothing else. The body is
+  an untrusted trigger; the record is then read from the API
+  ([ADR-0006](../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)).
+- `parseTransactionBody`, `parseItemCreatedBody` — return `ParseResult<T>`, never throw.
+  **Retired**: they normalize a payload nothing consumes any more, and they go with the
+  synchronous entrypoints that still call them.
 - `isRecord`, `getString`, `getNumberOrNull`, … — typed readers for untrusted JSON. The
   `OrNull` variants preserve an explicit JSON `null`, which Heartland distinguishes from an
   absent field on several item fields.
@@ -186,7 +229,7 @@ route templates and never populate `pathParameters`. Use `fromPathSegment` there
 
 ### Clients
 - `HeartlandApiClient` / `DefaultHeartlandApiClient` — bound to one tenant's base URL and
-  token. Methods: `getTicketLines`, `getInventoryValues`, `getInventoryItem`,
+  token. Methods: `getTicket`, `getTicketLines`, `getInventoryValues`, `getInventoryItem`,
   `updateInventoryItem`, `updateInventoryItemImage`, `runReport`, `listPurchaseOrders`,
   `getPurchaseOrderLines`, `createReceipt`, `getReceiptByOrderId`, `addReceiptLine`,
   `createReceiptFromPurchaseOrder`, `completeReceipt`
@@ -194,12 +237,33 @@ route templates and never populate `pathParameters`. Use `fromPathSegment` there
   tenant packages can build their own clients (BrickLink, GroupMe) on the same base.
   `requestJson` takes either `token` (Bearer) or a pre-built `authorization` header for
   schemes like OAuth 1.0a.
+- `HttpError` / `HttpTimeoutError` — a non-2xx carries its `status` as a field (plus
+  `body`, `api`, and a normalized `retryAfterMs`), because both the retry loop and
+  token reload need to branch on it; a timeout is its own type naming the API, the budget,
+  and the endpoint. `isUnauthorized(err)` is the 401/403 test both use.
+- `RetryPolicy` with `RECEIVER_RETRY_POLICY` (fail fast; the default), `HANDLER_RETRY_POLICY`
+  (patient), and `NO_RETRY`. Retries apply to `GET` only — a Heartland write has no dedupe
+  key, so retrying one that was applied would double a receipt line. 401/403 are not retried
+  here either; that recovery is `TenantRegistry`'s (ADR-0008). A policy's `totalBudgetMs`
+  bounds the whole call and clamps each attempt's `timeoutMs` (10s by default).
+
+The error types and retry policies are **not re-exported from `src/index.ts` yet** — the
+receiver composition (#30) owns the public surface. Inside this package, import them from
+`./clients/http`.
 
 ### Logging
 - `Logger`, `ConsoleLogger`, `NoopLogger`. Core tags lines with the event type and tenant
   id. `ConsoleLogger` suppresses `debug` unless constructed with `debugEnabled`, which
   keeps verbose per-line tracing in the code without flooding CloudWatch. Use `NoopLogger`
   in tests.
+- `describeEnvelope(event, options?)` — the fields worth logging about an inbound request.
+  Every header *name*, but values only for `options.headerValueAllowlist` (default:
+  `content-type`, `content-length`, `user-agent`, `x-amzn-trace-id`). Whatever
+  authentication scheme Heartland eventually offers will arrive as a header value, and an
+  allowlist does not have to be tightened when it does
+  ([ADR-0009](./design/adr/0009-log-header-names-allowlist-values.md)). The allowlist is a
+  parameter so a non-production deployment can widen it for the probe without production
+  inheriting that. Neither the body nor the query string is described.
 
 ## Testing
 

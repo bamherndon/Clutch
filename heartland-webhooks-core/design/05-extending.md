@@ -5,12 +5,13 @@ Three kinds of change, in increasing order of how much they touch core.
 ## 1. Write a handler
 
 The common case. A handler implements one interface, lives outside core, and
-serves every tenant — tenancy arrives as the `TenantContext` argument.
+serves every tenant — tenancy arrives as the `TenantContext` argument. It runs
+in the **dispatcher's** Lambda, off the queue, not inside the webhook request
+([02 — Webhook pipeline](02-webhook-pipeline.md#dispatcher)).
 
 ```ts
 import {
-  TransactionHandler, HeartlandTransaction, TransactionKind,
-  TenantContext, WebhookOutcome,
+  TransactionHandler, HeartlandRecord, TenantContext, WebhookOutcome,
 } from 'heartland-webhooks-core';
 
 export class BamTransactionHandler implements TransactionHandler {
@@ -18,44 +19,74 @@ export class BamTransactionHandler implements TransactionHandler {
 
   constructor(private readonly groupMe: GroupMeClient) {}
 
-  // Optional. Returning false reports the webhook as `ignored`.
-  supports(_tx: HeartlandTransaction, kind: TransactionKind): boolean {
-    return kind === 'sale';
+  // Optional, evaluated by the dispatcher against the full record.
+  supports(record: HeartlandRecord): boolean {
+    return record.type === 'Ticket';
   }
 
   async handleTransaction(
-    tx: HeartlandTransaction,
+    record: HeartlandRecord,
     { heartland, logger }: TenantContext,
   ): Promise<WebhookOutcome> {
-    const lines = await heartland.getTicketLines(tx.id);
+    const ticket = record as unknown as Ticket;   // the author's assertion
+    const lines = await heartland.getTicketLines(ticket.id);
     logger.info(`Checking ${lines.results.length} lines`);
-    // …business logic…
+    // …business logic, idempotent by construction…
     return { ok: true, details: { linesChecked: lines.results.length } };
   }
 }
 ```
 
+The record is the **Heartland API's own representation** of the transaction —
+`snake_case`, verbatim, exactly as the receiver read it back
+([ADR-0006](../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)). It is
+not the webhook body: the body is an untrusted notification that nothing past
+the receiver ever sees. Core does not reshape the record, because these objects
+are *sent back* to Heartland on updates and translating names in both
+directions invites field-name drift
+([04 — Conventions](04-conventions.md#naming-across-the-boundary)). A handler
+that knows the shape narrows it on the first line, which is the honest place
+for an assertion core cannot check.
+
 Then register it once, alongside the tenants it serves:
 
 ```ts
-export const handler = createTransactionLambda({
-  handler: new BamTransactionHandler(groupMe),   // one instance, every tenant
+export const handler = createDispatcherLambda({
+  handlers: {
+    // one instance, every tenant
+    sales_transaction_completed: new BamTransactionHandler(groupMe),
+  },
   tenants: [
     { tenantId: 'bamherndon', baseUrl: herndonUrl,
       getToken: () => loadToken('bamherndon') },
     { tenantId: 'bamreston', baseUrl: restonUrl,
       getToken: () => loadToken('bamreston') },
   ],
-  resolveTenant: fromPathSegment(0),   // required once there are two tenants
 });
 ```
 
+`createDispatcherLambda` comes from
+[`heartland-webhooks-dispatcher`](../../heartland-webhooks-dispatcher/README.md),
+not from this package — the handler contract lives here, the queue consumer that
+honors it is its own deployable.
+
 `tenants` is configuration only. `getToken` may be omitted for a tenant whose
 handler never calls Heartland back — see
-[01 — Multi-tenancy](01-multi-tenancy.md#tenants-without-credentials).
+[01 — Multi-tenancy](01-multi-tenancy.md#tenants-without-credentials). There is
+no `resolveTenant` here: the dispatcher reads `tenantId` from the queue message
+rather than from a URL.
 
 ### Rules for handler authors
 
+- **Be idempotent. This is a requirement, not a preference.** Queue delivery is
+  at-least-once, a redelivered message re-runs the handler from the start, and a
+  replayed trigger can fetch a real record again. Nothing in core or the
+  dispatcher deduplicates — by decision, not by omission
+  ([ADR-0008](../../design/adr/0008-handlers-own-state-idempotency-recovery.md)).
+  Prefer naturally idempotent actions: *set* the channel quantity to what
+  Heartland says, never *adjust* it by a delta. Where that is impossible, the
+  guard is the handler's own, and `QueueMessage.idempotencyKey` is the key to
+  guard on.
 - **Never read tenant configuration from `process.env`.** Take the base URL, the
   client, and the logger from `TenantContext`. Non-tenant-varying config
   (feature flags, a shared API key for an outbound service) may come from the
@@ -63,30 +94,44 @@ handler never calls Heartland back — see
 - **Use `context.heartland`, never construct a client.** The context's client is
   the only one guaranteed to be pointed at the right store.
 - **Log through `context.logger`.** It is already tagged with the tenant.
-- **Return `details` for anything an operator would want to see.** It is echoed
-  verbatim into the response body and is the cheapest observability available.
-  Keep it small; it is serialized on every invocation.
-- **Throwing is acceptable.** The pipeline logs it with a stack and reports
-  `status: "error"` while still answering 200. Throw when the work genuinely
-  failed; return `{ ok: false, details }` when you want to report a controlled
-  failure with structure.
+- **Return `details` for anything an operator would want to see.** It reaches
+  the dispatcher's log line, capped at 8 KB
+  ([ADR-0010](adr/0010-bound-outcome-details.md)); anything larger is replaced
+  by a truncation marker. Summary goes in `details`, volume goes to
+  `context.logger`.
+- **Own your retries, and throw to give up.** The handler has its own Lambda and
+  its own timeout, so patient retries belong here rather than on the webhook's
+  synchronous path. Throwing after exhausting them is the *correct* way to reach
+  the handler dead-letter queue: the dispatcher fails the message and SQS
+  redelivers it until `maxReceiveCount`. Return `{ ok: false, details }` instead
+  when retrying cannot help and a human reading the record again would not help
+  either.
 - **Hold no per-tenant state.** One instance serves every tenant. Constructor
   dependencies are for things identical across stores; anything that varies
-  comes from `TenantContext`.
-- **Make `supports()` cheap and pure.** It runs before the tenant context is
-  built, so it must not perform I/O — and there is no context available to it.
-- **Assume at-least-once delivery.** Nothing in core deduplicates, so a handler
-  whose action is not naturally idempotent needs its own guard — see the
-  [system-level open questions](../../design/05-open-questions.md).
-- **Finish within the invocation.** There is no queue; work abandoned at return
-  is work lost.
+  comes from `TenantContext`. Any state a handler does keep must be partitioned
+  by tenant.
+- **Make `supports()` cheap and pure.** It runs in the dispatcher against the
+  full record, so it can filter on any field — but it has no context, and it
+  must do no I/O.
+- **Work may outlive the invocation only if the next delivery can finish it.**
+  The old "finish within the invocation" rule is relaxed, because the invocation
+  is now the handler's own Lambda rather than a webhook request: a handler may
+  take as long as its timeout allows, and may deliberately throw to be
+  redelivered. What is still true is that nothing resumes mid-way — a
+  redelivery starts the handler from the top, which is the idempotency rule
+  again from the other side.
 
 ### Testing a handler
 
 Construct a `TenantContext` directly with a stub client and a `NoopLogger`, then
-call the handler method. No Lambda, no network. For end-to-end coverage, build
-the lambda with `clientFactory: () => myFakeClient` and drive it with
-`makeEvent()` from core's test helpers pattern.
+call the handler method with a plain `snake_case` object. No Lambda, no network,
+no queue. For end-to-end coverage, build the dispatcher with
+`clientFactory: () => myFakeClient` and drive it with an SQS event carrying a
+`buildQueueMessage(...)` body.
+
+Test the redelivery path explicitly: call the handler twice with the same
+record and assert the second call changed nothing. That test is the idempotency
+requirement made executable, and it is the one a DLQ replay will exercise.
 
 ## 2. Add a webhook event type
 
@@ -99,8 +144,10 @@ lifecycle already exists; only the event-specific triple is new.
    throws. Validate what routing and logging need; normalize naming the way
    `parseItemCreatedBody` does if the payload is snake_case.
 3. **Handler interface** — add to `src/handlers/handler.ts` following
-   `ItemHandler`: a `name`, an optional `supports()`, one `handleX` method
-   returning `Promise<WebhookOutcome | void>`.
+   `ItemHandler`: a `name`, an optional `supports(record: HeartlandRecord)`, one
+   `handleX(record: HeartlandRecord, context)` method returning
+   `Promise<WebhookOutcome | void>`. The record stays unmodelled here even if
+   the client types that endpoint; the handler narrows it.
 4. **Factory** — `src/lambda/create-<event>-lambda.ts`: build a
    `TenantRegistry` from the caller's `tenants` and pass `createWebhookLambda`
    the pipeline record (`eventType`, `handler`, `registry`, `resolveTenant`,

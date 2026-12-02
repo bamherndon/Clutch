@@ -6,6 +6,7 @@
   "license": "MIT",
   "workspaces": [
     "heartland-webhooks-core",
+    "heartland-webhooks-dispatcher",
     "heartland-webhooks-infrastructure"
   ],
   "scripts": {

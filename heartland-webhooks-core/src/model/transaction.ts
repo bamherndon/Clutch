@@ -5,6 +5,14 @@ export type HeartlandTransactionType = 'Ticket' | 'Return' | string;
  *
  * Heartland sends more fields than we model explicitly, so the index signature
  * is intentional: callers can reach unmodelled fields without a cast.
+ *
+ * @deprecated A webhook envelope, not a record
+ * ([ADR-0006](../../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)).
+ * The fetched `Ticket` from `clients/heartland-types.ts` is the authoritative
+ * shape. Kept only because `src/handlers/handler.ts` still types
+ * `TransactionHandler` against it, and the synchronous entrypoint still
+ * classifies and summarizes from it; deletable once the handler contract flips
+ * to the API record (#18) and the receiver is composed (#30).
  */
 export interface HeartlandTransaction {
   id: number;
