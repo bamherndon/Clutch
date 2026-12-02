@@ -9,6 +9,17 @@ package's `README.md` to reflect any change — new packages, changed public API
 handler interfaces, new environment variables, updated architecture. These files should
 always describe the current state of the codebase.
 
+Design decisions live separately, in the top-level `design/` record and in each package's
+own `design/` folder (e.g. `heartland-webhooks-core/design/`). Where a given decision
+belongs is a placement rule, not a free choice — see
+[`design/02-modules.md`](design/02-modules.md#where-design-records-live): a decision that
+constrains more than one module belongs in the top-level record, one that only changes a
+module belongs in that module's. Once an ADR is accepted, it is not rewritten — only marked
+superseded by a later ADR, or amended in place with a dated update note (see
+`design/adr/0007-asynchronous-processing-with-dlqs.md` and
+`heartland-webhooks-core/design/adr/0007-outbound-http-timeouts-and-retries.md` for an
+example of each).
+
 ## Prerequisites
 
 - Node.js v20
