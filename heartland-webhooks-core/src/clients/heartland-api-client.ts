@@ -11,6 +11,7 @@ import {
   PurchaseOrdersResponse,
   Receipt,
   ReceiptLine,
+  Ticket,
   TicketLinesResponse,
 } from './heartland-types';
 
@@ -23,6 +24,11 @@ import {
  * Docs: https://dev.retail.heartland.us/
  */
 export interface HeartlandApiClient {
+  /**
+   * The authoritative record behind a `sales_transaction_completed` trigger.
+   * Lines are a separate call — see {@link getTicketLines}.
+   */
+  getTicket(ticketId: number): Promise<Ticket>;
   getTicketLines(ticketId: number): Promise<TicketLinesResponse>;
   getInventoryValues(itemId: number): Promise<InventoryValuesResponse>;
   getInventoryItem(itemId: number): Promise<InventoryItem>;
@@ -66,6 +72,12 @@ export class DefaultHeartlandApiClient implements HeartlandApiClient {
     logger: Logger = new NoopLogger()
   ) {
     this.log = logger.child('heartland-api');
+  }
+
+  async getTicket(ticketId: number): Promise<Ticket> {
+    return this.get<Ticket>(
+      `/api/sales/tickets/${encodeURIComponent(String(ticketId))}`
+    );
   }
 
   async getTicketLines(ticketId: number): Promise<TicketLinesResponse> {

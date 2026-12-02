@@ -163,6 +163,24 @@ a completed transaction and a created item are each one-time events. A future
 `item_updated` would change the same record repeatedly and this key would collapse
 distinct updates — that event needs a new key, not this one.
 
+### Fetching — the authoritative record
+- `RecordFetcher` / `FetchOutcome` — `found` / `not_found` / `failed`
+- `createTransactionFetcher(policy?)`, `createItemFetcher(policy?)`,
+  `createRecordFetchers(policy?)` — one fetcher per event type, the last keyed by event type
+- `FetchPolicy` — attempts, backoff, and a wall-clock budget, passed in rather than
+  imported so the receiver can use a short budget on the synchronous path and another
+  caller a patient one
+- `httpStatusOf(error)` — best-effort HTTP status of a rejected request
+
+The fetch *is* the validation: a trigger whose id does not resolve names nothing real
+([ADR-0006](../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)). `not_found` and
+`failed` stay distinct because the remedies differ — the first is the expected answer to a
+forged or stale trigger and is dropped, the second parks the trigger in the core DLQ. Like
+the publishing types above, **the pipeline in this version does not use these yet.**
+
+A transaction record is the ticket alone; its lines are left to the handler, which has its
+own patient budget and the same client.
+
 ### Tenancy
 - `TenantConfig` (what a deployment declares), `TenantContext` (what a handler receives),
   `TenantId`, `UnknownTenantError`
@@ -186,7 +204,7 @@ route templates and never populate `pathParameters`. Use `fromPathSegment` there
 
 ### Clients
 - `HeartlandApiClient` / `DefaultHeartlandApiClient` — bound to one tenant's base URL and
-  token. Methods: `getTicketLines`, `getInventoryValues`, `getInventoryItem`,
+  token. Methods: `getTicket`, `getTicketLines`, `getInventoryValues`, `getInventoryItem`,
   `updateInventoryItem`, `updateInventoryItemImage`, `runReport`, `listPurchaseOrders`,
   `getPurchaseOrderLines`, `createReceipt`, `getReceiptByOrderId`, `addReceiptLine`,
   `createReceiptFromPurchaseOrder`, `completeReceipt`
