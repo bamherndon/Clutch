@@ -174,7 +174,12 @@ distinct updates — that event needs a new key, not this one.
 route templates and never populate `pathParameters`. Use `fromPathSegment` there.
 
 ### Parsing
-- `parseTransactionBody`, `parseItemCreatedBody` — return `ParseResult<T>`, never throw
+- `parseTrigger` — reads the record id out of a webhook body and nothing else. The body is
+  an untrusted trigger; the record is then read from the API
+  ([ADR-0006](../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)).
+- `parseTransactionBody`, `parseItemCreatedBody` — return `ParseResult<T>`, never throw.
+  **Retired**: they normalize a payload nothing consumes any more, and they go with the
+  synchronous entrypoints that still call them.
 - `isRecord`, `getString`, `getNumberOrNull`, … — typed readers for untrusted JSON. The
   `OrNull` variants preserve an explicit JSON `null`, which Heartland distinguishes from an
   absent field on several item fields.
