@@ -82,12 +82,12 @@ the queue.
 
 ### The trigger parse is deliberately tiny
 
-A trigger parser reads the record id and nothing else. The rich normalization in
-`parseItemCreatedBody` — forty fields mapped from `snake_case` to camelCase —
-feeds nothing once the record comes from the API, because handlers consume the
-API's representation. The parsers stay `ParseResult`-returning and
-non-throwing ([ADR-0006](adr/0006-parse-results-not-exceptions.md)); they just
-have far less to do.
+A trigger parser reads the record id and nothing else. The rich normalization
+the payload parsers used to do — forty fields mapped from `snake_case` to
+camelCase — fed nothing once the record came from the API, because handlers
+consume the API's representation; those parsers are deleted. What remains stays
+`ParseResult`-returning and non-throwing
+([ADR-0006](adr/0006-parse-results-not-exceptions.md)), with far less to do.
 
 `parseTrigger` in `src/parsing/trigger.ts` is that parser: one parser for both
 event types, since each body carries a numeric `id` at the top level. It also
@@ -257,28 +257,33 @@ work happened.
 
 ## Status against the code
 
-`0.1.0` implements the single synchronous pipeline in `src/lambda/pipeline.ts`:
-envelope log → tenant → parse → `supports()` → context → invoke handler →
-respond with the outcome. Mapping that to the target:
+**This document now describes the code.** The receiver is
+`src/lambda/receiver.ts`, composed by `createTransactionReceiver` and
+`createItemReceiver`; the dispatcher is its own package. Every row of the gap
+table that used to live here has closed:
 
-| Target behaviour | In `0.1.0` | Gap |
-| --- | --- | --- |
-| Trigger-only parse | Full payload normalized | [#15](https://github.com/bamherndon/Clutch/issues/15) |
-| Authoritative fetch; `rejected` on unresolvable id | Payload trusted as data | [#15](https://github.com/bamherndon/Clutch/issues/15) |
-| Enqueue via injected publisher; `accepted` response | Handler invoked inline | [#16](https://github.com/bamherndon/Clutch/issues/16) |
-| Core DLQ on fetch/publish failure | Event lost | [#16](https://github.com/bamherndon/Clutch/issues/16) |
-| Dispatcher package consuming the queue | — | [#17](https://github.com/bamherndon/Clutch/issues/17) |
-| `supports()` in the dispatcher | In the receiver | [#17](https://github.com/bamherndon/Clutch/issues/17) |
-| Handler takes the API record; outcome to logs | Takes parsed payload; outcome in the response | [#18](https://github.com/bamherndon/Clutch/issues/18) |
-| Queue, DLQs, visibility timeout, throttling | — | [#19](https://github.com/bamherndon/Clutch/issues/19) |
-| Receiver factory names, `accepted`/`rejected` statuses, queue types exported, per-deployable log tags | Synchronous names and shapes | [#25](https://github.com/bamherndon/Clutch/issues/25) |
+| Behaviour | Where it lives |
+| --- | --- |
+| Trigger-only parse | `src/parsing/trigger.ts` ([#27](https://github.com/bamherndon/Clutch/issues/27)) |
+| Authoritative fetch; `rejected` on unresolvable id | `src/fetching/record-fetcher.ts` ([#28](https://github.com/bamherndon/Clutch/issues/28)) |
+| Enqueue via injected publisher; `accepted` response | `src/publishing/` + `src/lambda/receiver.ts` ([#29](https://github.com/bamherndon/Clutch/issues/29), [#30](https://github.com/bamherndon/Clutch/issues/30)) |
+| Core DLQ on fetch, publish, or tenant failure | `receiver.ts`'s `park()` ([#30](https://github.com/bamherndon/Clutch/issues/30)) |
+| Dispatcher package consuming the queue, `supports()` in it | `heartland-webhooks-dispatcher` ([#17](https://github.com/bamherndon/Clutch/issues/17)) |
+| Handler takes the API record; outcome to logs | `src/handlers/handler.ts` ([#18](https://github.com/bamherndon/Clutch/issues/18)) |
+| Queue, DLQs, visibility timeout, throttling | `heartland-webhooks-infrastructure` ([#19](https://github.com/bamherndon/Clutch/issues/19)) |
+| Envelope log with an allowlist | `src/logging/envelope.ts` ([#10](https://github.com/bamherndon/Clutch/issues/10)) |
+| Typed `HttpError`, timeout, split retry budgets | `src/clients/http.ts` ([#8](https://github.com/bamherndon/Clutch/issues/8), [#9](https://github.com/bamherndon/Clutch/issues/9)) |
 
-Two earlier issues were amended rather than superseded by this: [#8](https://github.com/bamherndon/Clutch/issues/8)
-(the timeout stands; retry budgets now split between a short one in the receiver
-and a patient one in the handler) and
-[#11](https://github.com/bamherndon/Clutch/issues/11) (the `details` cap applies
-to logs, since the response no longer carries handler output).
+One deliberate addition beyond the flow sketched above: a **failure to build the
+tenant context parks the trigger** rather than only reporting an error. The
+trigger is real and replayable, and a tenant whose credentials will not load
+would otherwise lose every event until someone noticed.
+
+**Nothing is deployed.** `cdk synth` and assertion tests are the whole
+verification story for the infrastructure package, and neither Lambda entry
+point is wired to a real function yet.
 
 Unchanged by all of this: tenancy ([01](01-multi-tenancy.md)), the Heartland
-client ([03](03-heartland-client.md)), and every convention in
-[04](04-conventions.md).
+client ([03](03-heartland-client.md)), and the conventions in
+[04](04-conventions.md) — except that "naming across the boundary" now has only
+one convention, because the normalizing half is gone.

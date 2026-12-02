@@ -14,15 +14,15 @@ legitimately send; it is to be logged and answered, not unwound through the
 Lambda entrypoint (`src/parsing/result.ts`).
 
 ```ts
-const parsed = parseTransactionBody(body);
+const parsed = parseTrigger(body);
 if (!parsed.ok) { /* parsed.error is a human-readable string */ }
 ```
 
-**Operational → throw, and let the pipeline contain it.** Token loads, Heartland
-calls, and handler bodies throw normally. The pipeline catches at exactly two
-points — `registry.context()` and `invoke()` — turns the throw into
-`status: "error"` with a `reason`, and still answers 200. Containment lives in
-one file so no handler has to implement it.
+**Operational → throw, and let the receiver contain it.** Token loads and
+Heartland calls throw normally. The receiver catches at exactly two
+points — `registry.context()` and the record fetch — turns the throw into
+`status: "error"` with a `reason`, parks the trigger for replay, and still
+answers 200. Containment lives in one file so nothing downstream repeats it.
 
 **Misconfiguration → throw at construction.** Duplicate tenant ids, zero
 tenants, multiple tenants with no resolver. These fail at cold start, which is
@@ -64,10 +64,11 @@ The `OrNull` variants exist because **Heartland distinguishes "not sent" from
 `null` while still rejecting a wrong type. If the distinction does not matter
 for a field, use the plain variant; do not reach for `OrNull` by default.
 
-Validation is minimal on purpose: a parser checks what the pipeline needs to
-route and log — in practice a numeric `id` — and passes the rest through. Both
-payload models carry an index signature, so a handler can read a field Heartland
-added last week without waiting for core to model it. Deep validation of fields
+Validation is minimal on purpose: `parseTrigger` checks the one field the fetch
+needs — a positive integer `id` — and reads nothing else, because the body is a
+trigger rather than data. The record that reaches a handler is unvalidated and
+unmodelled by design (`HeartlandRecord`), so a handler can read a field
+Heartland added last week without waiting for core. Deep validation of fields
 only one tenant cares about belongs in that tenant's handler.
 
 ### Custom fields
@@ -88,30 +89,37 @@ without being modelled.
 
 ### Naming across the boundary
 
-Two deliberately different conventions:
+**One convention now: Heartland's names, verbatim.** Anything describing data
+that came from or goes to the API keeps `snake_case` and the trailing-`?`
+boolean convention (`'completed?'`, `allow_fractional_qty?`) as quoted literal
+field names.
 
-- **Webhook payloads are normalized.** `parseItemCreatedBody` maps Heartland's
-  `snake_case` and its trailing-`?` boolean convention (`allow_fractional_qty?`)
-  onto camelCase. Handlers see idiomatic TypeScript.
-- **REST client types are not.** `src/clients/heartland-types.ts` keeps
-  `snake_case` verbatim, because those objects are also *sent back* to Heartland
-  (`updateInventoryItem(id, updates)`), and translating in both directions would
-  invite field-name drift.
+There used to be two. Webhook payloads were normalized to camelCase by
+`parseItemCreatedBody`, while `src/clients/heartland-types.ts` kept the wire
+names because those objects are *sent back* to Heartland
+(`updateInventoryItem(id, updates)`) and translating in both directions invites
+drift. [ADR-0006](../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)
+removed the first half: handlers consume the API record, the payload parsers are
+gone, and no mapping step survives.
 
-The one exception in the transaction model is `'completed?'`, quoted as a
-literal Heartland field name — the transaction parser is a pass-through, so the
-wire name survives. `summarizeTransaction` surfaces it as `completed_flag` for
-logs.
+That collapse is worth stating because the leftover camelCase was not harmless.
+`HeartlandItemCustomFields` kept camelCase names while describing
+`InventoryItem.custom`, which Heartland sends as `sub_department` — so
+`custom.subDepartment` read `undefined` at runtime, and the interface's index
+signature turned what should have been a type error into a silent one. It is
+`snake_case` now. The rule that prevents the next instance: **a type that
+describes API data never renames a field.** If a camelCase name appears on one,
+it is either wrong or it is not API data.
 
 ## Public surface
 
 `src/index.ts` is the whole contract. A symbol re-exported there is public and
 changing it is a breaking change; a symbol that is not is internal.
 
-`createWebhookLambda` and `WebhookPipeline` are internal on purpose — they are
-the extension seam for core's own maintainers, not for consumers. A consumer
-adding an event type should add a factory to core rather than assembling a
-pipeline from outside.
+`createReceiver` is internal on purpose — it is the extension seam for core's
+own maintainers, not for consumers. A consumer adding an event type adds a
+factory beside `createTransactionReceiver` rather than assembling the flow from
+outside.
 
 ## TypeScript
 
@@ -122,10 +130,10 @@ everything.
 
 Prefer interfaces for contracts a caller implements (`Logger`,
 `HeartlandApiClient`, `TransactionHandler`), type aliases for unions and
-function types (`TenantResolver`, `ParseResult`, `TransactionKind`). Reach for
-generics only where a type genuinely must stay agnostic of the handler:
-`WebhookPipeline<TPayload, THandler>` does, because one lifecycle serves both
-event types. `TenantRegistry` deliberately does **not** — it maps a tenant id to
+function types (`TenantResolver`, `ParseResult`, `FetchOutcome`). Reach for
+generics sparingly: the receiver needs none at all now that it carries no
+handler and no payload type — the two event types differ only by which fetcher
+they pass. `TenantRegistry` deliberately takes none either — it maps a tenant id to
 a context and never touches a handler, so parameterizing it by handler type
 would be noise that also implied a per-tenant handler.
 
@@ -143,10 +151,10 @@ excluded from coverage since it is only re-exports.
   populates only the fields core reads; `bodyOf(result)` parses the response.
 - **Assert on `status`, not on `statusCode`.** The status code is always 200;
   `status` is the field the response contract documents as stable.
-- **Recording fakes over mock frameworks.** The existing lambda tests use small
-  hand-written handler classes that record their calls and can be configured to
-  return an outcome or throw — readable, and they type-check against the real
-  interface.
+- **Recording fakes over mock frameworks.** `RecordingPublisher` is the pattern:
+  it records what was published and parked, takes `publishError` / `parkError`
+  to drive the failure paths, and type-checks against the real `EventPublisher`.
+  Readable, and it cannot drift from the interface it stands in for.
 
 `npm run build` is `lint && test && tsc`: a package that does not lint or pass
 its tests does not produce a `dist/`.

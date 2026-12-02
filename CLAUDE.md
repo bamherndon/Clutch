@@ -111,12 +111,13 @@ rather than failing obscurely.
 
 ```
 heartland-webhooks-core/src/
-  model/        Heartland payload types + classification helpers
-  parsing/      ParseResult-returning body parsers; typed JSON readers
+  model/        HeartlandItemCustomFields — the shared custom-field definition
+  parsing/      parseTrigger (the record id, nothing else); typed JSON readers
+  fetching/     RecordFetcher — the authoritative read that validates a trigger
   handlers/     TransactionHandler / ItemHandler — the handler contract
   publishing/   QueueMessage / ParkedTrigger contract + the EventPublisher seam
   tenancy/      TenantConfig, TenantRegistry, TenantResolver
-  lambda/       pipeline.ts (shared plumbing) + the two entrypoint factories
+  lambda/       receiver.ts (the shared flow) + the two receiver factories
   clients/      requestJson + HeartlandApiClient
   logging/      Logger, ConsoleLogger, NoopLogger
 
@@ -125,10 +126,14 @@ heartland-webhooks-dispatcher/src/
   logging/      the 8 KB bound on WebhookOutcome.details
 ```
 
-`lambda/pipeline.ts` holds the one shared request flow — envelope logging, tenant
-resolution, parsing, context construction, error containment, response shaping. The
-transaction and item factories only configure it. New webhook types should add a factory
-over the same pipeline rather than a new copy of the flow.
+`lambda/receiver.ts` holds the one shared request flow — envelope logging, tenant
+resolution, trigger parsing, context construction, the authoritative fetch, publishing,
+error containment and parking, response shaping. The transaction and item factories only
+pass an event type and a fetcher. New webhook types add a factory over the same flow
+rather than a new copy of it.
+
+The receiver runs **no business logic and invokes no handler**: it answers `accepted` once
+the record is on the queue, and the dispatcher runs the handler from there.
 
 ### Conventions
 

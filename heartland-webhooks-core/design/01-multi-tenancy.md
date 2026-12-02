@@ -41,16 +41,30 @@ nothing about handlers; it maps a tenant id to a context and stops there.
 
 ## One handler, many tenants
 
-A handler is **declared once, at the factory, not per tenant**:
+A handler is **declared once, at the factory, not per tenant** — in the
+dispatcher, which is where handlers run now
+([ADR-0007](../../design/adr/0007-asynchronous-processing-with-dlqs.md)):
 
 ```ts
-createTransactionLambda({
-  handler: new BamTransactionHandler({ groupMe }),   // one instance, all tenants
+createDispatcherLambda({
+  handlers: {
+    sales_transaction_completed: new BamTransactionHandler({ groupMe }),
+  },                                                 // one instance, all tenants
   tenants: [
     { tenantId: 'bamherndon', baseUrl: urlA, getToken: tokenA },
     { tenantId: 'bamreston',  baseUrl: urlB, getToken: tokenB },
   ],
+});
+```
+
+The receiver takes the same `tenants` and no handler at all; it resolves the
+tenant from the URL, and the dispatcher reads it from the queue message instead:
+
+```ts
+createTransactionReceiver({
+  tenants: [...],
   resolveTenant: fromPathSegment(0),
+  publisher,
 });
 ```
 
@@ -159,18 +173,18 @@ would invert the ordering that makes an unroutable request diagnosable.
 ## Single-tenant deployments
 
 `registry.soleTenantId` returns the only id when exactly one tenant is
-registered, and the pipeline falls back to it when no resolver is given. So the
+registered, and the receiver falls back to it when no resolver is given. So the
 simple case stays simple:
 
 ```ts
-export const handler = createTransactionLambda({
-  handler: new BamTransactionHandler(),
+export const handler = createTransactionReceiver({
   tenants: [{ tenantId: 'bamherndon', baseUrl, getToken }],
+  publisher,
 });
 ```
 
 The moment a second tenant is registered without a `resolveTenant`,
-`createWebhookLambda` throws at construction — at cold start, listing the
+`createReceiver` throws at construction — at cold start, listing the
 registered tenant ids. The failure mode that must never happen is one store's
 webhooks being handled with another store's credentials, so the check is
 structural rather than a runtime guess. Registering zero tenants throws for the

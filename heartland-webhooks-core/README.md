@@ -1,22 +1,26 @@
 # heartland-webhooks-core
 
-Tenant-agnostic transport for Heartland Retail webhooks: receiving, parsing, tenant
-routing, and the Heartland REST client. **No business logic lives here** — callers inject
-that as a `TransactionHandler` or `ItemHandler`.
+Tenant-agnostic transport for Heartland Retail webhooks: the **receiver**, tenant routing,
+the Heartland REST client, and the queue contract the dispatcher reads. **No business logic
+lives here** — that is a `TransactionHandler` or `ItemHandler`, and it runs in
+[`heartland-webhooks-dispatcher`](../heartland-webhooks-dispatcher), off the queue.
 
-## The contract
+## What the receiver does
 
-A caller supplies **one multi-tenant handler** plus the `TenantConfig` of every Heartland
-instance it serves, and a way to tell those instances apart:
+A webhook is a **trigger, not data**. The body is unauthenticated, so the receiver reads
+only the record id from it, fetches the authoritative record from the Heartland API with
+that tenant's credentials, puts that record on a queue, and answers — all inside the
+webhook request, with no business logic on the path
+([ADR-0006](../design/adr/0006-webhook-is-a-trigger-api-is-truth.md),
+[ADR-0007](../design/adr/0007-asynchronous-processing-with-dlqs.md)).
 
 ```ts
 import {
-  createTransactionLambda,
+  createTransactionReceiver,
   fromPathSegment,
 } from 'heartland-webhooks-core';
 
-export const handler = createTransactionLambda({
-  handler: new InventoryCheckHandler({ groupMe }),
+export const handler = createTransactionReceiver({
   tenants: [
     {
       tenantId: 'bamherndon',
@@ -30,12 +34,18 @@ export const handler = createTransactionLambda({
     },
   ],
   resolveTenant: fromPathSegment(0),
+  publisher: new SqsEventPublisher(),  // from the infrastructure package
 });
 ```
 
-`tenants` is **configuration only** — it carries no business logic. The one handler
-instance serves every tenant and is told which one it is working for on each invocation,
-via `TenantContext`.
+**No handler is passed here.** That is the shape of the split, not an omission: the
+receiver must be fast and a handler must be allowed to be slow, so they are separate
+deployables with a queue between them.
+
+`tenants` is **configuration only** — it carries no business logic. `publisher` is the
+injected seam that keeps the AWS SDK out of this package
+([ADR-0004](./design/adr/0004-zero-runtime-dependencies.md)); the deployment module
+supplies the SQS-backed implementation and tests supply a `RecordingPublisher`.
 
 Register each tenant's webhook in Heartland against its own path
 (`https://<fn-url>/bamherndon/transaction`) and `fromPathSegment(0)` routes it.
@@ -102,24 +112,39 @@ are wired to a queue, and
 ## What core guarantees
 
 **Webhooks always answer HTTP 200.** Heartland retries and eventually disables endpoints
-that return errors, so every failure — unknown tenant, unparseable body, plugin exception —
-is reported in the response body's `status` field and in CloudWatch, never by status code.
-Assert on `status`, not `statusCode`.
+that return errors, so every failure — unknown tenant, unparseable trigger, a Heartland
+outage — is reported in the response body's `status` field and in CloudWatch, never by
+status code. Assert on `status`, not `statusCode`.
 
 Response body:
 
 ```jsonc
 {
-  "status": "ok" | "ignored" | "error",
+  "status": "accepted" | "ignored" | "rejected" | "error",
   "eventType": "sales_transaction_completed",
-  "ok": true,
   "tenantId": "bamherndon",
-  "handler": "inventory-checks",
-  "reason": "…",        // when ignored or error
-  "details": { },       // whatever the plugin returned
-  "transactionId": 77   // payload-specific fields
+  "recordId": 77,
+  "reason": "…",     // when ignored, rejected, or error
+  "parked": true     // on error: is the trigger replayable from the core DLQ?
 }
 ```
+
+| `status` | Means | Where the work is |
+|---|---|---|
+| `accepted` | record fetched and enqueued | on the queue |
+| `ignored` | nothing to do — no body | nowhere, correctly |
+| `rejected` | the id does not resolve; a forged or stale trigger | nowhere, correctly |
+| `error` | *we* failed — fetch, publish, or tenant setup | the core DLQ, if `parked` |
+
+`rejected` is deliberately distinct from `error`: it is the expected answer to a bogus
+trigger, and merging the two would bury the signal that separates "someone is poking at
+the endpoint" from "Heartland is down".
+
+**`accepted` does not mean the work happened** — only that it is safely queued. Queue depth
+and both DLQ depths are the health signals that matter once this is deployed.
+
+There is no `ok` status and no `details`: by the time this response is written no handler
+has run. A handler's outcome is logged in the dispatcher instead.
 
 **Tenant credentials load lazily and cache per process.** `getToken` is called on a
 tenant's first request and memoized for the Lambda's lifetime, so a deployment serving many
@@ -142,9 +167,32 @@ line instead of surfacing later as a confusing auth error.
 
 ## API
 
-### Lambda factories
-- `createTransactionLambda(options)` — `sales_transaction_completed` entrypoint
-- `createItemLambda(options)` — `item_created` entrypoint
+### Receiver factories
+- `createTransactionReceiver(options)` — `sales_transaction_completed` entrypoint
+- `createItemReceiver(options)` — `item_created` entrypoint
+- `ReceiverOptions` — `tenants`, `publisher`, `resolveTenant`, `logger`, `clientFactory`,
+  `fetchPolicy`, `headerValueAllowlist`
+
+Both are three lines over one shared flow, and `createReceiver` stays internal: a consumer
+adding an event type adds a factory beside these rather than assembling the flow from
+outside ([ADR-0001](./design/adr/0001-pipeline-over-per-event-lambdas.md)).
+
+### Fetching — the read that validates a trigger
+- `RecordFetcher`, `FetchOutcome` — `found` / `not_found` / `failed`
+- `createTransactionFetcher(policy?)`, `createItemFetcher(policy?)`,
+  `createRecordFetchers(policy?)`
+- `FetchPolicy` — attempts, backoff, wall-clock budget, passed in rather than imported so
+  the receiver gets a short budget on the synchronous path
+
+`not_found` and `failed` stay distinct because the remedies differ: the first answers
+`rejected` and drops the trigger, the second parks it in the core DLQ.
+
+### Envelope logging
+- `describeEnvelope(event, options?)`, `DEFAULT_HEADER_VALUE_ALLOWLIST`
+
+Every header *name* is logged and only allowlisted *values* are
+([ADR-0009](./design/adr/0009-log-header-names-allowlist-values.md)). The body and the
+query string are never described.
 
 ### Handler contract
 - `TransactionHandler`, `ItemHandler`, `WebhookOutcome`, `HeartlandRecord`
@@ -161,9 +209,8 @@ line instead of surfacing later as a confusing auth error.
 These types are the contract between the two deployables the async rework introduces: a
 receiver that validates a trigger and enqueues the authoritative record, and a dispatcher
 that consumes the queue and runs the handler
-([ADR-0007](../design/adr/0007-asynchronous-processing-with-dlqs.md)). They are published
-ahead of that rework so both sides build against one definition instead of two copies —
-**the pipeline in this version does not use them yet**; it still invokes handlers inline.
+([ADR-0007](../design/adr/0007-asynchronous-processing-with-dlqs.md)). The receiver in this
+package produces these messages; the dispatcher consumes them.
 
 Publishing is an interface rather than an SQS call for the same reason `getToken` is a
 function: the deployment module supplies the AWS-backed implementation, which keeps the
@@ -215,17 +262,23 @@ route templates and never populate `pathParameters`. Use `fromPathSegment` there
 - `parseTrigger` — reads the record id out of a webhook body and nothing else. The body is
   an untrusted trigger; the record is then read from the API
   ([ADR-0006](../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)).
-- `parseTransactionBody`, `parseItemCreatedBody` — return `ParseResult<T>`, never throw.
-  **Retired**: they normalize a payload nothing consumes any more, and they go with the
-  synchronous entrypoints that still call them.
 - `isRecord`, `getString`, `getNumberOrNull`, … — typed readers for untrusted JSON. The
   `OrNull` variants preserve an explicit JSON `null`, which Heartland distinguishes from an
   absent field on several item fields.
 
+The payload parsers are gone. `parseTransactionBody` and `parseItemCreatedBody` normalized
+a webhook body into camelCase for handlers that now consume the API record instead, so
+their forty-field mapping fed nothing; they were deleted with the synchronous entrypoints
+that called them.
+
 ### Models
-- `HeartlandTransaction`, `TransactionKind`, `classifyTransaction`, `summarizeTransaction`
-- `HeartlandItemCreatedPayload`, `HeartlandItemCustomFields` — camelCased from Heartland's
-  snake_case and its trailing-`?` boolean convention (`active?` → `active`)
+- `HeartlandItemCustomFields` — the **one definition** of the BAM-mandated custom fields
+  ([ADR-0005](../design/adr/0005-assume-bam-item-schema.md)), in the API's own
+  `snake_case`. Add a field here rather than reaching into `custom` with a string literal
+  downstream.
+
+The camelCase payload models are gone with their parsers. Nothing in this package
+translates field names any more: what Heartland sends is what a handler sees.
 
 ### Clients
 - `HeartlandApiClient` / `DefaultHeartlandApiClient` — bound to one tenant's base URL and
@@ -267,17 +320,27 @@ receiver composition (#30) owns the public surface. Inside this package, import 
 
 ## Testing
 
-`createTransactionLambda` and `createItemLambda` accept a `clientFactory`, letting tests
-substitute a fake `HeartlandApiClient` without touching the network:
+Both receiver factories take a `clientFactory` and an `EventPublisher`, so a test needs
+neither the network nor AWS:
 
 ```ts
-const lambda = createTransactionLambda({
-  handler: new MyHandler(),
+const publisher = new RecordingPublisher();
+const lambda = createTransactionReceiver({
   tenants: [myTenant],
+  publisher,
   logger: new NoopLogger(),
   clientFactory: () => fakeHeartlandClient,
+  // One attempt, no real backoff — the failure paths stay fast.
+  fetchPolicy: { attempts: 1, sleep: async () => undefined },
 });
+
+await lambda(makeEvent({ rawPath: '/bamherndon', body: '{"id":77}' }));
+expect(publisher.onlyPublished.record).toEqual(theTicket);
 ```
+
+`RecordingPublisher` takes `publishError` / `parkError`, which is how the park-for-replay
+paths get tested without an SQS outage. Assert on the response's `status`, never on
+`statusCode` — it is always 200.
 
 ```bash
 npm test             # jest with coverage

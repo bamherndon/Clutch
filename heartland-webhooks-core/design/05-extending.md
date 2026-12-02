@@ -138,25 +138,27 @@ requirement made executable, and it is the one a DLQ replay will exercise.
 For a third Heartland event (`item_updated`, `purchase_order_received`, …) the
 lifecycle already exists; only the event-specific triple is new.
 
-1. **Model** — `src/model/<event>.ts`: the payload shape, with an index
-   signature for unmodelled fields.
-2. **Parser** — `src/parsing/<event>-parser.ts`: returns `ParseResult<T>`, never
-   throws. Validate what routing and logging need; normalize naming the way
-   `parseItemCreatedBody` does if the payload is snake_case.
+1. **Fetcher** — add one to `src/fetching/record-fetcher.ts` beside
+   `createItemFetcher`, reading that event's record through
+   `HeartlandApiClient`. No model and no parser: `parseTrigger` already serves
+   every event type, because the only field read from a body is the id, and the
+   record is whatever the API returned.
+2. **Receiver factory** — `src/lambda/create-<event>-receiver.ts`: three lines
+   over `createReceiver`, passing the event type and the new fetcher. Add the
+   event type to `QueueEventType` so the dispatcher can route it.
 3. **Handler interface** — add to `src/handlers/handler.ts` following
    `ItemHandler`: a `name`, an optional `supports(record: HeartlandRecord)`, one
    `handleX(record: HeartlandRecord, context)` method returning
    `Promise<WebhookOutcome | void>`. The record stays unmodelled here even if
    the client types that endpoint; the handler narrows it.
-4. **Factory** — `src/lambda/create-<event>-lambda.ts`: build a
-   `TenantRegistry` from the caller's `tenants` and pass `createWebhookLambda`
-   the pipeline record (`eventType`, `handler`, `registry`, `resolveTenant`,
-   `logger`, `parse`, `describe`, `supports`, `handlerName`, `invoke`). Copy the
-   existing factory; it is ~40 lines and almost all of it is the options doc
-   comment. The options type takes a single `handler`, never a per-tenant map.
+4. **Register the handler** in the dispatcher's `DispatcherHandlerSet`, keyed by
+   the event type. The set takes one instance per event type, never a per-tenant
+   map.
 5. **Export** everything public from `src/index.ts`.
-6. **Tests** — `tests/parsing/<event>-parser.test.ts` and
-   `tests/lambda/create-<event>-lambda.test.ts`.
+6. **Tests** — `tests/fetching/record-fetcher.test.ts` for the new fetcher and
+   `tests/lambda/receiver.test.ts` for the factory. The receiver's own flow is
+   already covered, so a new event type mostly needs to prove it reads the right
+   record and stamps the right `eventType`.
 
 Do **not** add branches to `pipeline.ts`. If the new event genuinely cannot fit
 the existing lifecycle, that is a design change worth an ADR, not an `if`.

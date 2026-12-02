@@ -98,28 +98,27 @@ as above, so a green local build means a green CI run.
 
 ## Status
 
-`heartland-webhooks-core` is complete and tested as a synchronous transport. The
-[async rework](./design/adr/0007-asynchronous-processing-with-dlqs.md) — a receiver that
-validates a trigger against the Heartland API and enqueues the authoritative record, and a
-separate dispatcher that runs the handler off the queue — is in progress. Landed so far:
-the versioned queue-message contract and the injected `EventPublisher` seam that keeps the
-AWS SDK out of core (`heartland-webhooks-core/src/publishing`); the handler contract that
-takes the Heartland API record; and `heartland-webhooks-dispatcher`, the queue consumer
-that invokes handlers. The receiver itself still invokes handlers inline, so nothing yet
-publishes to the queue the dispatcher reads.
+The async rework ([ADR-0006](./design/adr/0006-webhook-is-a-trigger-api-is-truth.md),
+[ADR-0007](./design/adr/0007-asynchronous-processing-with-dlqs.md)) is **code complete and
+unverified against a real Heartland instance**. The receiver validates a trigger by
+reading the authoritative record and enqueues it; the dispatcher consumes the queue and
+runs the handler; the infrastructure package describes the queue, both DLQs, throttling and
+alarms.
+
+**Nothing is deployed.** `cdk synth` and assertion tests are the whole verification story
+for the infrastructure, neither Lambda entry point is wired to a real function, and no
+request has ever been made to Heartland's `GET /api/sales/tickets/{id}` — the endpoint the
+receiver depends on for transactions is documented but its response has not been seen.
 
 Still to come:
 
-- The receiver rework: trigger-only parse, authoritative fetch, enqueue.
 - A tenant package carrying the Bricks & Minifigs Herndon business logic, ported from
   `OperationalHooks` (transaction strategies, item image sourcing, GroupMe/BrickLink/Toyhouse
   clients).
 - The scheduled jobs (`undersold-items`, `receive-open-orders`), which are not webhooks and
   need a separate scheduled-task seam.
-
-`heartland-webhooks-infrastructure` carries the deployment side of that rework — the
-queue, both DLQs, the CloudFront/WAF edge, and the alarms — and synthesizes today against
-placeholder Lambda code, since neither entry point exists yet. Nothing is deployed.
+- Deployment: wiring the two entry points, registering webhooks, and the operational
+  runbook for draining the DLQs.
 
 `OperationalHooks` remains the deployed system and is untouched.
 
