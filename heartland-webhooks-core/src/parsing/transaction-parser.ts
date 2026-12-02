@@ -8,6 +8,14 @@ import { ParseResult, parseError, parseOk } from './result';
  * Heartland sends the transaction fields we care about at the top level and we
  * keep the rest verbatim, so this validates the required `id` and otherwise
  * passes the payload through.
+ *
+ * @deprecated Retired by [ADR-0006](../../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md):
+ * passing an unauthenticated body through as data is exactly what that ADR
+ * stopped. Use {@link parseTrigger} and fetch the record.
+ *
+ * It survives only because the synchronous
+ * `src/lambda/create-transaction-lambda.ts` still calls it. Delete this file,
+ * its test, and its `src/index.ts` export together with that entrypoint (#30).
  */
 export function parseTransactionBody(
   body: string
