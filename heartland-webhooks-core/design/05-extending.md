@@ -160,7 +160,7 @@ lifecycle already exists; only the event-specific triple is new.
    already covered, so a new event type mostly needs to prove it reads the right
    record and stamps the right `eventType`.
 
-Do **not** add branches to `pipeline.ts`. If the new event genuinely cannot fit
+Do **not** add branches to `receiver.ts`. If the new event genuinely cannot fit
 the existing lifecycle, that is a design change worth an ADR, not an `if`.
 
 Pick `describe()` fields an operator would want in a log line without opening

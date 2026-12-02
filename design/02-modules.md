@@ -16,9 +16,9 @@ graph TD
     end
 
     Q[["queue + DLQs"]]
-    DIS["dispatcher<br/><i>queue consumer, planned</i>"]
-    BL["business logic<br/><i>handlers: what an event means</i>"]
-    DEP["deployment (CDK)<br/><i>functions, queues, IAM, secrets, schedules</i>"]
+    DIS["heartland-webhooks-dispatcher<br/><i>queue consumer</i>"]
+    BL["business logic<br/><i>handlers: what an event means, next</i>"]
+    DEP["heartland-webhooks-infrastructure (CDK)<br/><i>functions, queues, IAM, secrets, schedules</i>"]
 
     HWC -->|"validated record"| Q
     Q --> DIS
@@ -63,12 +63,18 @@ secret storage, log retention, schedules — and the real `getToken`
 implementations. Keeping it a separate module is what lets every other module
 run in tests with no AWS.
 
-Where the shared code lives is worth stating, since "separate packages" could
-mean two or three: `heartland-webhooks-core` keeps the shared library — tenancy,
-the Heartland client, parsing, models, logging — plus the receiver factory that
-already lives there, and the dispatcher is a new package depending on it. The
-alternative is three packages with a dependency-free shared library in the
-middle; it is cleaner on paper and costs a refactor of code that already works.
+Where the shared code lives is settled: there are three packages, not two.
+`heartland-webhooks-core` keeps the shared library — tenancy, the Heartland
+client, parsing, models, logging — plus the receiver factories.
+`heartland-webhooks-dispatcher` depends on core through its published
+entrypoint and holds no shared code of its own.
+`heartland-webhooks-infrastructure` is the third, compiling against core's
+`dist` and supplying the pieces that need an AWS SDK — the CDK constructs, the
+SQS-backed `EventPublisher`, webhook URL construction — that neither of the
+other two may depend on. The alternative once on the table, a dependency-free
+shared library sitting under both core and the dispatcher, was not taken:
+splitting core's pieces further would have been a refactor of code that
+already worked, for a separation the publish entrypoint already gives us.
 
 ## Why connectors don't call each other
 

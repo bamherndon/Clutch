@@ -1,12 +1,13 @@
 # 02 — Webhook pipeline
 
-**This document describes the target state**, as decided by
+**This document describes the implemented code**, per
 [ADR-0006](../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md) (a webhook
 is a trigger; the API is the source of truth) and
 [ADR-0007](../../design/adr/0007-asynchronous-processing-with-dlqs.md)
-(asynchronous processing). The `0.1.0` code is synchronous and acts on the
-payload. [What is implemented](#status-against-the-code) at the end maps every
-stage to its gap issue.
+(asynchronous processing). The `0.1.0` code was synchronous and acted on the
+payload; the asynchronous rework replaced it. [Status against the
+code](#status-against-the-code) at the end maps every stage to where it lives
+— no gap issue remains open against this document.
 
 One inbound event crosses two deployables:
 
@@ -17,7 +18,7 @@ flowchart LR
     R -->|"GET record"| HL
     R -->|"message"| Q[["queue"]]
     R -.->|"fetch failed"| CDLQ[["core DLQ"]]
-    Q --> D["<b>Dispatcher</b><br/>new package"]
+    Q --> D["<b>Dispatcher</b><br/>heartland-webhooks-dispatcher"]
     D -->|"record + context"| H["handler"]
     Q -.->|"maxReceiveCount exceeded"| HDLQ[["handler DLQ"]]
 ```

@@ -43,16 +43,25 @@ Heartland (tenant B) ─┼─▶ Lambda Function URL
 Heartland (tenant C) ─┘           │
                                   ▼
             ┌───────────────────────────────────────────┐
-            │ heartland-webhooks-core                   │
+            │ heartland-webhooks-core — the receiver     │
             │                                           │
             │  1. log envelope                          │
-            │  2. resolve tenant  (TenantResolver)      │
-            │  3. parse body      (→ typed payload)     │
-            │  4. build context   (TenantRegistry)      │
-            │  5. invoke handler  (contain failures)    │
-            │  6. shape response                        │
+            │  2. resolve tenant   (TenantResolver)     │
+            │  3. parse trigger    (→ record id only)   │
+            │  4. build context    (TenantRegistry)     │
+            │  5. fetch the record (authoritative GET)  │
+            │  6. enqueue + answer (no handler invoked) │
             └───────────────────┬───────────────────────┘
-                                │ TenantContext
+                                │ QueueMessage (record + TenantContext)
+                                ▼
+                        work queue + both DLQs
+                                │
+                                ▼
+            ┌───────────────────────────────────────────┐
+            │ heartland-webhooks-dispatcher              │
+            │  own Lambda, own timeout                   │
+            │  runs supports(), invokes the handler      │
+            └───────────────────┬───────────────────────┘
                                 ▼
                  one multi-tenant TransactionHandler
                       / ItemHandler — business logic
