@@ -53,6 +53,12 @@ business logic and no knowledge of any particular store. Business logic arrives 
 `TransactionHandler` / `ItemHandler` that the calling module constructs and injects at
 Lambda initialization.
 
+`heartland-webhooks-dispatcher` is the other half of that transport: core's receiver puts a
+validated record on a queue, and the dispatcher reads it and runs the handler in its own
+Lambda. Separate package because separate deployable — the receiver must be fast, a handler
+must be allowed to be slow. It depends on core through core's published entrypoint, holds
+no business logic, and imports no AWS SDK either.
+
 Three invariants hold the design together. Breaking any of them defeats the refactor that
 created this repo:
 
@@ -85,6 +91,10 @@ heartland-webhooks-core/src/
   lambda/       pipeline.ts (shared plumbing) + the two entrypoint factories
   clients/      requestJson + HeartlandApiClient
   logging/      Logger, ConsoleLogger, NoopLogger
+
+heartland-webhooks-dispatcher/src/
+  dispatch/     createDispatcherLambda, the per-message flow, the poison seam
+  logging/      the 8 KB bound on WebhookOutcome.details
 ```
 
 `lambda/pipeline.ts` holds the one shared request flow — envelope logging, tenant
