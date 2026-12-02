@@ -20,6 +20,16 @@ export interface HeartlandItemCustomFields {
 
 /**
  * Body of a Heartland `item_created` webhook, normalized to camelCase.
+ *
+ * @deprecated A webhook envelope, not a record
+ * ([ADR-0006](../../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)).
+ * Handlers take the API's `InventoryItem` now. Kept only because
+ * `src/handlers/handler.ts` still types `ItemHandler` against it; deletable
+ * once that contract flips to the API record (#18).
+ *
+ * Note this is *not* true of {@link HeartlandItemCustomFields} above, which is
+ * the single definition of the BAM-mandated custom fields and is referenced by
+ * `clients/heartland-types.ts`.
  */
 export interface HeartlandItemCreatedPayload {
   id: number;
