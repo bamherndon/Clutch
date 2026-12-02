@@ -112,10 +112,13 @@ over the same pipeline rather than a new copy of the flow.
 - Handler exceptions are contained by the pipeline, logged, and reported as
   `status: "error"`.
 - Tenant tokens load lazily via `getToken` and memoize per process; failed loads are not
-  cached. `supports()` runs before context construction, so an unsupported event costs no
-  secret load. A 401 invalidates the memoized context and the call is retried exactly once
+  cached. A 401 invalidates the memoized context and the call is retried exactly once
   with a freshly loaded token; `TenantRegistry.invalidate` is the only way to do that, and
   a handler — which never sees the credential — must not.
+- Handlers take the Heartland **API record** — `snake_case`, verbatim — not a parsed
+  webhook body, and they must be idempotent: they run off a queue with at-least-once
+  delivery. `supports()` runs in the dispatcher against the full record. Throwing after a
+  handler's own retries are exhausted is the correct way to reach the handler DLQ.
 - Outbound HTTP is bounded and retries **reads only**. `requestJson` rejects with a typed
   `HttpError` carrying `status`, times out per request, and retries `GET` on timeout, 429,
   and 5xx. Writes are never retried: Heartland's receipt endpoints have no dedupe key. The
