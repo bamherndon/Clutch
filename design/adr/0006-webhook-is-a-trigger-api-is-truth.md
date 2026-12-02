@@ -2,6 +2,18 @@
 
 **Status:** Accepted · **Date:** 2026-11-26
 
+> **Update (2026-12-02):** implemented in the asynchronous rework (epic #14,
+> landed in [PR #43](https://github.com/bamherndon/Clutch/pull/43)). The
+> prediction in Consequences below — "the webhook payload models become
+> envelopes" — was carried out further than stated: there is no envelope
+> model left to parse into. `HeartlandItemCreatedPayload` and the rest of the
+> camelCase payload models are deleted, not narrowed, because once the
+> record comes from the API there is nothing left for them to feed. The one
+> parser that remains, `parseTrigger`, reads only the numeric record id
+> ([heartland-webhooks-core ADR-0006, as amended](../../heartland-webhooks-core/design/adr/0006-parse-results-not-exceptions.md)).
+> See [heartland-webhooks-core/design/02-webhook-pipeline.md](../../heartland-webhooks-core/design/02-webhook-pipeline.md)
+> for the implemented shape.
+
 Closes the request-authentication gap (formerly open question 7 at this level,
 and open question 1 in `heartland-webhooks-core`).
 

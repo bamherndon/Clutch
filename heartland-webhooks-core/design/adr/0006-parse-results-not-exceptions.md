@@ -2,6 +2,19 @@
 
 **Status:** Accepted · **Date:** 2026-10-26
 
+> **Update (2026-12-02):** the asynchronous rework (epic #14, landed in
+> [PR #43](https://github.com/bamherndon/Clutch/pull/43)) deleted both
+> parsers this ADR names. `parseTransactionBody` and `parseItemCreatedBody`
+> are gone along with the camelCase payload models they normalized into —
+> normalizing the full body stopped feeding anything once handlers moved to
+> consuming the API record verbatim
+> ([ADR-0006 at the system level](../../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)).
+> The decision this ADR makes — a parser returns `ParseResult`, never throws
+> — **still holds**. What replaced the two parsers is a single
+> `parseTrigger` in `src/parsing/trigger.ts`, reading only the numeric `id`
+> that both event types carry at the top level, and it follows the same rule.
+> See [02 — Webhook pipeline](../02-webhook-pipeline.md#the-trigger-parse-is-deliberately-tiny).
+
 ## Context
 
 Webhook bodies arrive as untrusted strings. They can be invalid JSON, a JSON
