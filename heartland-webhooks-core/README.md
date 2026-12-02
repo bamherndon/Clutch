@@ -225,6 +225,14 @@ receiver composition (#30) owns the public surface. Inside this package, import 
   id. `ConsoleLogger` suppresses `debug` unless constructed with `debugEnabled`, which
   keeps verbose per-line tracing in the code without flooding CloudWatch. Use `NoopLogger`
   in tests.
+- `describeEnvelope(event, options?)` — the fields worth logging about an inbound request.
+  Every header *name*, but values only for `options.headerValueAllowlist` (default:
+  `content-type`, `content-length`, `user-agent`, `x-amzn-trace-id`). Whatever
+  authentication scheme Heartland eventually offers will arrive as a header value, and an
+  allowlist does not have to be tightened when it does
+  ([ADR-0009](./design/adr/0009-log-header-names-allowlist-values.md)). The allowlist is a
+  parameter so a non-production deployment can widen it for the probe without production
+  inheriting that. Neither the body nor the query string is described.
 
 ## Testing
 
