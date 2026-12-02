@@ -6,8 +6,9 @@ module.exports = {
   moduleFileExtensions: ['ts', 'js'],
   rootDir: '.',
   collectCoverageFrom: ['src/**/*.ts'],
-  // app.ts is the CDK CLI entry point; `npm run synth` is what exercises it.
-  coveragePathIgnorePatterns: ['<rootDir>/src/index.ts', '<rootDir>/src/app.ts'],
+  // index.ts is re-exports only. app.ts is *not* excluded: it is the file that
+  // decides what gets deployed, so tests/app.test.ts drives it directly.
+  coveragePathIgnorePatterns: ['<rootDir>/src/index.ts'],
   coverageDirectory: 'coverage',
   coverageReporters: ['text', 'lcov'],
   collectCoverage: true,
