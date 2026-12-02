@@ -33,6 +33,11 @@ npm test
 npx jest tests/lambda/create-transaction-lambda.test.ts   # single file
 ```
 
+`heartland-webhooks-infrastructure` compiles against core's `dist`, so build it from the
+root (npm orders workspace scripts topologically and the declared dependency puts core
+first). It also has `npm run synth` — `cdk synth` with placeholder Lambda code. Never
+`cdk deploy`.
+
 ## CI
 
 `.github/workflows/ci.yml` runs `npm ci && npm run build` on Node 20 for every pull
@@ -43,6 +48,18 @@ script — no workflow edit needed.
 `npm run build` is the same command CI runs, so a green local build means a green CI run.
 Run it before pushing. Note CI uses `npm ci`, which fails if `package-lock.json` is out of
 sync with a `package.json`; commit the lockfile alongside any dependency change.
+
+## Packages
+
+- `heartland-webhooks-core` — the transport. Tenant-agnostic, zero runtime dependencies.
+- `heartland-webhooks-infrastructure` — the deployment. CDK constructs for the work queue,
+  both DLQs, receiver throttling, and the alarms, plus the SQS-backed `EventPublisher` and
+  webhook URL construction. **Nothing in this repo is deployed**; `cdk synth` and
+  `aws-cdk-lib/assertions` are the whole verification story, and `npm run synth` uses
+  placeholder Lambda code because neither entry point exists yet. Its README explains the
+  invariants that only hold at synthesis time — visibility timeout versus the dispatcher
+  timeout, batch size 1, the asymmetric DLQs, and why the per-IP WAF rule rather than
+  reserved concurrency is the primary throttle.
 
 ## Architecture
 
@@ -120,7 +137,9 @@ it.** Clutch is a clean reimplementation; code is ported deliberately, not copie
 
 Not yet ported: the Bricks & Minifigs Herndon business logic (transaction strategies, item
 image sourcing, GroupMe/BrickLink/Toyhouse clients), the scheduled jobs
-(`undersold-items`, `receive-open-orders`), and the CDK app.
+(`undersold-items`, `receive-open-orders`), and the webhook-registration custom resource.
+The CDK app is reimplemented rather than ported, in
+`heartland-webhooks-infrastructure`.
 
 Two bugs found in `OperationalHooks` while reading it, worth not reproducing here:
 

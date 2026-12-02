@@ -31,6 +31,7 @@ of the environment.
 | Package | Purpose |
 |---|---|
 | [`heartland-webhooks-core`](./heartland-webhooks-core) | Reusable, tenant-agnostic webhook receiving, parsing, tenant routing, and the Heartland REST client |
+| [`heartland-webhooks-infrastructure`](./heartland-webhooks-infrastructure) | CDK constructs for the deployed pipeline — work queue, both DLQs, receiver throttling, alarms — plus the SQS-backed `EventPublisher` and tenant-safe webhook URL construction |
 | [`design`](./design) | Top-level design record: the BAM ecosystem, module boundaries, invariants, roadmap, and system-wide ADRs. Prose only — nothing to build. Each module documents itself in its own `design/` folder |
 
 ## Architecture
@@ -113,7 +114,10 @@ Still to come:
   clients).
 - The scheduled jobs (`undersold-items`, `receive-open-orders`), which are not webhooks and
   need a separate scheduled-task seam.
-- A CDK app deploying the multi-tenant Function URLs.
+
+`heartland-webhooks-infrastructure` carries the deployment side of that rework — the
+queue, both DLQs, the CloudFront/WAF edge, and the alarms — and synthesizes today against
+placeholder Lambda code, since neither entry point exists yet. Nothing is deployed.
 
 `OperationalHooks` remains the deployed system and is untouched.
 

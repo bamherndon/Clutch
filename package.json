@@ -5,7 +5,8 @@
   "description": "Clutch — multi-tenant operational automation for Heartland Retail",
   "license": "MIT",
   "workspaces": [
-    "heartland-webhooks-core"
+    "heartland-webhooks-core",
+    "heartland-webhooks-infrastructure"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
