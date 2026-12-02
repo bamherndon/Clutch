@@ -9,6 +9,17 @@ package's `README.md` to reflect any change — new packages, changed public API
 handler interfaces, new environment variables, updated architecture. These files should
 always describe the current state of the codebase.
 
+Design decisions live separately, in the top-level `design/` record and in each package's
+own `design/` folder (e.g. `heartland-webhooks-core/design/`). Where a given decision
+belongs is a placement rule, not a free choice — see
+[`design/02-modules.md`](design/02-modules.md#where-design-records-live): a decision that
+constrains more than one module belongs in the top-level record, one that only changes a
+module belongs in that module's. Once an ADR is accepted, it is not rewritten — only marked
+superseded by a later ADR, or amended in place with a dated update note (see
+`design/adr/0007-asynchronous-processing-with-dlqs.md` and
+`heartland-webhooks-core/design/adr/0007-outbound-http-timeouts-and-retries.md` for an
+example of each).
+
 ## Prerequisites
 
 - Node.js v20
@@ -102,7 +113,13 @@ over the same pipeline rather than a new copy of the flow.
   `status: "error"`.
 - Tenant tokens load lazily via `getToken` and memoize per process; failed loads are not
   cached. `supports()` runs before context construction, so an unsupported event costs no
-  secret load.
+  secret load. A 401 invalidates the memoized context and the call is retried exactly once
+  with a freshly loaded token; `TenantRegistry.invalidate` is the only way to do that, and
+  a handler — which never sees the credential — must not.
+- Outbound HTTP is bounded and retries **reads only**. `requestJson` rejects with a typed
+  `HttpError` carrying `status`, times out per request, and retries `GET` on timeout, 429,
+  and 5xx. Writes are never retried: Heartland's receipt endpoints have no dedupe key. The
+  retry budget is a parameter — short on the synchronous webhook path, patient off it.
 - Tests use `NoopLogger` and inject a fake client through `clientFactory`. No test should
   make a network call.
 - **No AWS SDK in core.** Putting an event on a queue goes through the injected
