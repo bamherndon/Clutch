@@ -113,7 +113,13 @@ over the same pipeline rather than a new copy of the flow.
   `status: "error"`.
 - Tenant tokens load lazily via `getToken` and memoize per process; failed loads are not
   cached. `supports()` runs before context construction, so an unsupported event costs no
-  secret load.
+  secret load. A 401 invalidates the memoized context and the call is retried exactly once
+  with a freshly loaded token; `TenantRegistry.invalidate` is the only way to do that, and
+  a handler — which never sees the credential — must not.
+- Outbound HTTP is bounded and retries **reads only**. `requestJson` rejects with a typed
+  `HttpError` carrying `status`, times out per request, and retries `GET` on timeout, 429,
+  and 5xx. Writes are never retried: Heartland's receipt endpoints have no dedupe key. The
+  retry budget is a parameter — short on the synchronous webhook path, patient off it.
 - Tests use `NoopLogger` and inject a fake client through `clientFactory`. No test should
   make a network call.
 - **No AWS SDK in core.** Putting an event on a queue goes through the injected
