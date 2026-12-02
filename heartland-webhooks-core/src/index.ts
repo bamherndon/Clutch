@@ -39,6 +39,7 @@ export {
 export {
   TransactionHandler,
   ItemHandler,
+  HeartlandRecord,
   WebhookOutcome,
   toOutcome,
 } from './handlers/handler';

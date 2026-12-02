@@ -53,7 +53,7 @@ the `TenantContext` argument, never from constructor state or `process.env`.
 ```ts
 import {
   TransactionHandler,
-  HeartlandTransaction,
+  HeartlandRecord,
   TenantContext,
   WebhookOutcome,
 } from 'heartland-webhooks-core';
@@ -61,17 +61,18 @@ import {
 export class InventoryCheckHandler implements TransactionHandler {
   readonly name = 'inventory-checks';
 
-  supports(tx: HeartlandTransaction): boolean {
-    return tx.type === 'Ticket' || tx.type === 'Return';
+  supports(record: HeartlandRecord): boolean {
+    return record.type === 'Ticket' || record.type === 'Return';
   }
 
   async handleTransaction(
-    tx: HeartlandTransaction,
+    record: HeartlandRecord,
     { heartland, logger }: TenantContext
   ): Promise<WebhookOutcome> {
-    const lines = await heartland.getTicketLines(tx.id);
+    const ticket = record as unknown as Ticket;
+    const lines = await heartland.getTicketLines(ticket.id);
     logger.info(`checking ${lines.results.length} lines`);
-    // …domain logic…
+    // …domain logic, idempotent by construction…
     return { ok: true, details: { checked: lines.results.length } };
   }
 }
@@ -80,11 +81,23 @@ export class InventoryCheckHandler implements TransactionHandler {
 Dependencies that are the same for every tenant (a shared HTTP client, a feature flag) can
 go in the constructor. Anything that differs per store comes from the context.
 
-- `supports` is optional; omitting it means "handles everything". It runs *before* the
-  tenant context is built, so an unsupported event costs no secret load.
+- **The input is the Heartland API record**, `snake_case` and verbatim — not the webhook
+  body. Core does not reshape it, because those objects are sent back to Heartland on
+  updates; a handler that knows the shape narrows it on the first line.
+- **Idempotency is required.** A handler runs off a queue with at-least-once delivery, so
+  the same record will reach it twice. Prefer actions that are naturally idempotent.
+- `supports` is optional; omitting it means "handles everything". It runs in the dispatcher
+  with the full record available, so it can filter on any field — but it gets no context
+  and must do no I/O.
 - Returning nothing means success. Returning `{ ok: false, details }` reports a business
-  failure, and `details` is echoed into the response body.
-- Throwing is caught, logged, and reported as `status: "error"`.
+  failure, and `details` is logged (capped at 8 KB) rather than returned to Heartland.
+- **Throwing asks for redelivery.** The handler owns its retries; throwing once they are
+  exhausted is how a record reaches the handler dead-letter queue.
+
+Handlers run in the dispatcher package, not in this one — see
+[`heartland-webhooks-dispatcher`](../heartland-webhooks-dispatcher/README.md) for how they
+are wired to a queue, and
+[design/05 — Extending core](design/05-extending.md#1-write-a-handler) for the full rules.
 
 ## What core guarantees
 
@@ -134,7 +147,7 @@ line instead of surfacing later as a confusing auth error.
 - `createItemLambda(options)` — `item_created` entrypoint
 
 ### Handler contract
-- `TransactionHandler`, `ItemHandler`, `WebhookOutcome`
+- `TransactionHandler`, `ItemHandler`, `WebhookOutcome`, `HeartlandRecord`
 
 ### Publishing — the receiver → dispatcher contract
 - `QueueMessage`, `ParkedTrigger`, `QUEUE_SCHEMA_VERSION`, `QueueEventType`

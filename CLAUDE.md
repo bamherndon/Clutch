@@ -101,8 +101,11 @@ over the same pipeline rather than a new copy of the flow.
 - Handler exceptions are contained by the pipeline, logged, and reported as
   `status: "error"`.
 - Tenant tokens load lazily via `getToken` and memoize per process; failed loads are not
-  cached. `supports()` runs before context construction, so an unsupported event costs no
-  secret load.
+  cached.
+- Handlers take the Heartland **API record** — `snake_case`, verbatim — not a parsed
+  webhook body, and they must be idempotent: they run off a queue with at-least-once
+  delivery. `supports()` runs in the dispatcher against the full record. Throwing after a
+  handler's own retries are exhausted is the correct way to reach the handler DLQ.
 - Tests use `NoopLogger` and inject a fake client through `clientFactory`. No test should
   make a network call.
 - **No AWS SDK in core.** Putting an event on a queue goes through the injected
