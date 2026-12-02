@@ -259,6 +259,41 @@ describe('requestJson — typed errors', () => {
     expect(err.retryAfterMs).toBe(2000);
   });
 
+  // RFC 9110 allows delta-seconds or an HTTP-date; a client that understood
+  // only the first would silently ignore the second and retry too soon.
+  it('accepts Retry-After as an HTTP-date', async () => {
+    const twoSecondsOn = new Date(Date.now() + 2000).toUTCString();
+    mockHttps({
+      statusCode: 429,
+      chunks: [''],
+      headers: { 'retry-after': twoSecondsOn },
+    });
+
+    const err = (await requestJson('https://x.test/api', {
+      retry: NO_RETRY,
+    }).catch((e: unknown) => e)) as HttpError;
+
+    expect(err.retryAfterMs).toBeGreaterThan(0);
+    expect(err.retryAfterMs).toBeLessThanOrEqual(2000);
+  });
+
+  it.each(['soon', '-5'])(
+    'ignores an unusable Retry-After (%s)',
+    async (value) => {
+      mockHttps({
+        statusCode: 429,
+        chunks: [''],
+        headers: { 'retry-after': value },
+      });
+
+      const err = (await requestJson('https://x.test/api', {
+        retry: NO_RETRY,
+      }).catch((e: unknown) => e)) as HttpError;
+
+      expect(err.retryAfterMs).toBeUndefined();
+    }
+  );
+
   it('recognizes only 401 and 403 as unauthorized', () => {
     expect(isUnauthorized(new HttpError(401, '', 'API'))).toBe(true);
     expect(isUnauthorized(new HttpError(403, '', 'API'))).toBe(true);

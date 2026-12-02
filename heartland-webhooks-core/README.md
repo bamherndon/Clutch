@@ -166,7 +166,14 @@ distinct updates — that event needs a new key, not this one.
 ### Tenancy
 - `TenantConfig` (what a deployment declares), `TenantContext` (what a handler receives),
   `TenantId`, `UnknownTenantError`
-- `TenantRegistry` — holds tenants, builds and memoizes their contexts
+- `TenantRegistry` — holds tenants, builds and memoizes their contexts.
+  `invalidate(tenantId)` drops a memoized context so the next request re-calls `getToken`.
+  The client in a context is wrapped: a 401 or 403 from Heartland invalidates, rebuilds,
+  and retries that one call once with a freshly loaded token, so a rotated token costs one
+  failed call per warm process instead of going unnoticed until the next cold start
+  ([ADR-0008](./design/adr/0008-reload-context-on-401.md)). A credential refused *after*
+  the reload raises `CredentialRefusedError` — the secret is wrong, not stale. Nothing
+  else may invalidate a context; a handler never sees the credential.
 - Resolvers: `fromPathSegment`, `fromPathParameter`, `fromHeader`, `fromQueryString`,
   `fixedTenant`, `firstOf`
 
