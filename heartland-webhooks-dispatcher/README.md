@@ -135,14 +135,21 @@ goes in `details`; volume goes to `context.logger`.
 
 ```bash
 npm install            # at the repo root; workspaces hoist
-npm run build          # lint + test + tsc, every package
-npm test -w heartland-webhooks-dispatcher
+npm run build          # lint + test + tsc, every package — builds core first
+npm test -w heartland-webhooks-dispatcher    # needs core's dist/ to exist
 ```
 
-Tests resolve `heartland-webhooks-core` to its source rather than its build output (see
-`jest.config.cjs`), so they run in a clean checkout where `dist/` does not exist yet. `tsc`
-still typechecks this package against core's published `.d.ts`, which means the root build
-must build core first — it does, by workspace order.
+This package resolves `heartland-webhooks-core` exactly the way a published consumer does:
+through the workspace symlink, to core's `dist/`. So **core must be built first**, which
+the root `build` does by workspace order. Running this package's tests alone in a checkout
+that has never been built needs `npm run build -w heartland-webhooks-core` (or just
+`npx tsc -p heartland-webhooks-core`) first.
+
+There was a `moduleNameMapper` here pointing jest at core's source, so tests could run
+without that step. It is gone deliberately: it made the runtime read core's source while
+`tsc` read core's `dist/*.d.ts`, and when `dist/` was missing, type resolution walked up
+past the workspace symlink and silently found a *different checkout's* stale declarations.
+A missing build should be a loud error, not a quiet wrong answer.
 
 No test makes a network call or touches AWS: handlers are fakes, the Heartland client is
 injected through `clientFactory`, and the queue is an `SQSEvent` literal.

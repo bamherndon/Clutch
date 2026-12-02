@@ -5,14 +5,12 @@ module.exports = {
   testMatch: ['**/tests/**/*.test.ts'],
   moduleFileExtensions: ['ts', 'js'],
   rootDir: '.',
-  // Resolve the core package to its source rather than its build output, so
-  // `npm test` works in a clean checkout where `dist/` does not exist yet. It
-  // is the package's own entrypoint either way — not a deep import — and `tsc`
-  // still typechecks this package against core's published `.d.ts`.
-  moduleNameMapper: {
-    '^heartland-webhooks-core$':
-      '<rootDir>/../heartland-webhooks-core/src/index.ts',
-  },
+  // No moduleNameMapper for `heartland-webhooks-core` on purpose. Pointing the
+  // runtime at core's source while `tsc` still read its `dist/*.d.ts` meant
+  // tests exercised one version of core and typechecked against another — and
+  // with `dist/` absent, type resolution walked up past the workspace symlink
+  // and found a *different checkout's* stale declarations. One resolution path
+  // is worth needing core built first; the root build builds it first anyway.
   collectCoverageFrom: ['src/**/*.ts'],
   coveragePathIgnorePatterns: ['<rootDir>/src/index.ts'],
   coverageDirectory: 'coverage',
