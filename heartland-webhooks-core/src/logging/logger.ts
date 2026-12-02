@@ -1,5 +1,5 @@
 /**
- * Minimal logging seam so core and plugins emit consistently tagged lines, and
+ * Minimal logging seam so core and handlers emit consistently tagged lines, and
  * so tests can assert on output without spying on `console`.
  */
 export interface Logger {

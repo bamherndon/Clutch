@@ -18,6 +18,15 @@ import { ParseResult, parseError, parseOk } from './result';
 /**
  * Parse an `item_created` webhook body, mapping Heartland's snake_case (and
  * its trailing-`?` boolean convention) onto camelCase.
+ *
+ * @deprecated Retired by [ADR-0006](../../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md):
+ * the body is an untrusted trigger, so handlers consume the record fetched from
+ * the API and this forty-field normalization feeds nothing. Use
+ * {@link parseTrigger}.
+ *
+ * It survives only because the synchronous `src/lambda/create-item-lambda.ts`
+ * still calls it. Delete this file, its test, and its `src/index.ts` export
+ * together with that entrypoint (#30).
  */
 export function parseItemCreatedBody(
   body: string
