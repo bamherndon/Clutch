@@ -15,9 +15,15 @@ module.exports = {
   // Stack synthesis is slower than a unit test; the default 5s is tight on a
   // cold ts-jest cache.
   testTimeout: 30000,
-  // One worker on purpose. Every suite here loads aws-cdk-lib, which is large
-  // enough that parallel workers exhaust memory on a modest machine and on
-  // CI's default runner — the failure mode is a bare "Killed" with no failing
-  // test, which is an expensive thing to debug twice.
+  // One worker, recycled between suites. Every suite here loads aws-cdk-lib,
+  // and a single worker running all six accumulates enough retained heap to be
+  // killed outright on a machine with a few gigabytes free — exit 137, a bare
+  // "Killed", and no failing test to point at. Parallel workers are worse:
+  // each pays the aws-cdk-lib cost again.
+  //
+  // workerIdleMemoryLimit is the part that actually fixes it; maxWorkers alone
+  // only reduces the peak. Verified by running `npm ci && npm run build` in a
+  // clean checkout, which is what CI does.
   maxWorkers: 1,
+  workerIdleMemoryLimit: '512MB',
 };
