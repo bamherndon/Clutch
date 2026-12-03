@@ -33,6 +33,7 @@ of the environment.
 | [`heartland-webhooks-core`](./heartland-webhooks-core) | Reusable, tenant-agnostic webhook receiving, parsing, tenant routing, and the Heartland REST client |
 | [`heartland-webhooks-dispatcher`](./heartland-webhooks-dispatcher) | The queue consumer: reads the records the receiver enqueued, attributes each to its tenant, and invokes the handler. Its own Lambda, so its own timeout |
 | [`heartland-webhooks-infrastructure`](./heartland-webhooks-infrastructure) | CDK constructs for the deployed pipeline — work queue, both DLQs, receiver throttling, alarms — plus the SQS-backed `EventPublisher` and tenant-safe webhook URL construction |
+| [`heartland-webhooks-integration-tests`](./heartland-webhooks-integration-tests) | Tests that run against the deployed **shadow** environment instead of a mock — the first tests in this repo that can fail for a reason the unit tests cannot see. Never part of `npm run build`; see its README |
 | [`design`](./design) | Top-level design record: the BAM ecosystem, module boundaries, invariants, roadmap, and system-wide ADRs. Prose only — nothing to build. Each module documents itself in its own `design/` folder |
 
 ## Architecture

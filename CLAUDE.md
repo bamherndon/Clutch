@@ -71,6 +71,9 @@ sync with a `package.json`; commit the lockfile alongside any dependency change.
   invariants that only hold at synthesis time — visibility timeout versus the dispatcher
   timeout, batch size 1, the asymmetric DLQs, and why the per-IP WAF rule rather than
   reserved concurrency is the primary throttle.
+- `heartland-webhooks-integration-tests` — tests that run against the deployed **shadow**
+  environment instead of a mock. Has a `test:integration` script but no `test` script, so it
+  never joins `npm run build`; see its README for how to run it and what it depends on.
 
 ## Architecture
 
