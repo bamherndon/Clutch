@@ -51,6 +51,7 @@ export function synthPipeline(props: TestStackProps = {}): {
   const stack = new WebhookPipelineStack(app, 'TestStack', {
     env: { account: '123456789012', region: 'us-east-1' },
     tenantIds: ['bamherndon'],
+    environment: 'live',
     ...props,
     receiver: props.receiver ?? inlineSource('receiver'),
     dispatcher:

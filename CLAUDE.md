@@ -44,6 +44,18 @@ npm test
 npx jest tests/lambda/create-transaction-lambda.test.ts   # single file
 ```
 
+**Every `jest.config.cjs` caps its worker pool, and the caps are load-bearing.** Jest sizes
+its pool by core count while the binding constraint is memory — each worker holds its own
+ts-jest compiler — so the default of one-worker-per-core exhausts a developer machine when
+more than one package build runs at a time, which is the normal state when several agents
+are working the repo. `workerIdleMemoryLimit` prevents the outright OOM kill (exit 137, a
+bare `Killed`, no failing test named); `maxWorkers` lowers the peak that reaches it. Do not
+remove these to make a suite faster. `heartland-webhooks-infrastructure` pins
+`maxWorkers: 1` rather than a fraction because every suite there loads `aws-cdk-lib`.
+
+Prefer building the workspace you changed (`npm run build -w <package>`) over the root
+build while iterating; the root build is the pre-push check.
+
 `heartland-webhooks-infrastructure` compiles against core's `dist`, so build it from the
 root (npm orders workspace scripts topologically and the declared dependency puts core
 first). It also has `npm run synth` — `cdk synth` with placeholder Lambda code. Never

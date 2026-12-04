@@ -55,3 +55,12 @@ export {
   webhookEndpointsFrom,
   tenantLogicalId,
 } from './webhook-url';
+
+export {
+  ClutchEnvironment,
+  CLUTCH_ENVIRONMENTS,
+  CLUTCH_ENVIRONMENT_ENV,
+  requireClutchEnvironment,
+  environmentLogicalId,
+  heartlandSecretPath,
+} from './clutch-environment';

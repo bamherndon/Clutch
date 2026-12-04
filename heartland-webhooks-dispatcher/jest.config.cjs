@@ -16,4 +16,9 @@ module.exports = {
   coverageDirectory: 'coverage',
   coverageReporters: ['text', 'lcov'],
   collectCoverage: true,
+  // Bounded worker pool, for the reason spelled out in core's config: jest
+  // sizes its pool by cores while the binding constraint is memory, and each
+  // worker carries its own ts-jest compiler.
+  maxWorkers: '50%',
+  workerIdleMemoryLimit: '512MB',
 };
