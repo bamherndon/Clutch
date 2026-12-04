@@ -116,7 +116,6 @@ describe('happy path: a real trigger for a record that exists', () => {
       ticket,
       `GET /api/sales/tickets/${fixture.recordId} (shadow tenant ${fixture.tenantId})`
     );
-    // eslint-disable-next-line no-console
     console.log(
       capture.written
         ? `Captured fixture at ${capture.path}`

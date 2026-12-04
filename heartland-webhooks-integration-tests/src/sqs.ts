@@ -26,7 +26,6 @@ export async function tryPurgeQueue(
   try {
     await client.send(new PurgeQueueCommand({ QueueUrl: queueUrl }));
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn(
       `Could not purge queue ${queueUrl} (continuing anyway): ${String(err)}`
     );
@@ -60,7 +59,12 @@ export async function findMessage(
       QueueUrl: queueUrl,
       MaxNumberOfMessages: 10,
       WaitTimeSeconds: 1,
-      AttributeNames: ['ApproximateReceiveCount'],
+      // MessageSystemAttributeNames, not the deprecated AttributeNames: the
+      // latter is typed to QueueAttributeName (queue-level settings like
+      // VisibilityTimeout), not the per-message system attributes this
+      // actually needs. The response field is still `Message.Attributes`
+      // either way.
+      MessageSystemAttributeNames: ['ApproximateReceiveCount'],
     })
   );
 
