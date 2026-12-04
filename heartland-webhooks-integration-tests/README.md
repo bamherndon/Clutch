@@ -139,9 +139,12 @@ because several of the things they exercise are themselves mid-flight in
 sibling issues:
 
 1. **Happy path** (`tests/integration/happy-path.test.ts`) — needs the
-   receiver, the dispatcher, and the logging handler (#44) all deployed to
-   shadow, plus a real ticket id. Captures a core fixture on success — see
-   below.
+   receiver, the dispatcher, and `heartland-webhooks-logging-handler` (#44,
+   merged) all deployed to shadow, plus a real ticket id. Asserts the exact
+   shape that package logs — `keys`/`values`/`present` from
+   `summarizeRecord`, allowlisted to `id`/`type`/`status` plus a
+   `'completed?'` presence flag — never a value it does not log. Captures a
+   core fixture on success — see below.
 2. **Forged trigger → `rejected`** (`rejected-trigger.test.ts`) — needs the
    receiver only.
 3. **Unparseable trigger → `error`** (`unparseable-trigger.test.ts`) — needs

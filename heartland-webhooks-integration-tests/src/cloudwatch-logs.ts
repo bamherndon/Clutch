@@ -49,6 +49,45 @@ export async function countLogLines(
   return count;
 }
 
+/**
+ * Every log message since `startTime`, as plain strings.
+ *
+ * Used when the thing being verified spans several substrings that may or
+ * may not land in the same CloudWatch event — Lambda's log forwarding
+ * splits a multi-line `console.log` call (e.g. `safeStringify`'s pretty-
+ * printed JSON) into one event per physical line in practice, so a single
+ * `key: value` line stays intact as one event, but the surrounding object
+ * does not. Checking each required substring against the whole collected
+ * set, rather than against one `FilteredLogEvent`, is what makes that
+ * robust instead of a guess about Lambda's log-splitting behaviour.
+ */
+export async function fetchLogMessages(
+  logGroupName: string,
+  startTime: number,
+  client: CloudWatchLogsClient
+): Promise<string[]> {
+  let nextToken: string | undefined;
+  const messages: string[] = [];
+
+  do {
+    const response = await client.send(
+      new FilterLogEventsCommand({
+        logGroupName,
+        startTime,
+        nextToken,
+      })
+    );
+    for (const event of response.events ?? []) {
+      if (event.message) {
+        messages.push(event.message);
+      }
+    }
+    nextToken = response.nextToken;
+  } while (nextToken);
+
+  return messages;
+}
+
 export async function findLogLine(
   logGroupName: string,
   startTime: number,
