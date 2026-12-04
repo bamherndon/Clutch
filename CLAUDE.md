@@ -198,6 +198,42 @@ When a change genuinely spans packages:
 3. **Keep cross-package coupling to one adapter module**, so when the other side changes it
    is one file to fix rather than a scattered search.
 
+### The top-level design record is the one shared file everyone may edit
+
+A package-scoped task **may and should update the top-level `design/` record** when its
+change alters a cross-module dependency, a cross-module interaction, or what is current
+versus target. It is the exception to rule 2 above.
+
+The constraint being protected is context size, and the top-level record is small: the
+module graph, the cross-boundary flows, the status table. Reading it costs little and is
+usually necessary to know where a package sits. What must **not** happen is a task reading
+or editing *another package's* `design/` — those are the detailed records, they are where
+the bulk is, and loading several of them is the cost this rule exists to avoid.
+
+So: your own package's `design/` plus the top-level record, never a sibling's. If a
+sibling's record is wrong, say so in the pull request instead of fixing it.
+
+Without this exception the top-level record would go stale by construction — every task
+would be forbidden from touching the only document describing how the packages fit
+together.
+
+### Whoever splits the work owns the interface question
+
+Interface changes are the one thing a package-scoped task cannot discover on its own: a
+task looking at one package cannot see that its consumer needs a new export, and adding a
+line to `src/index.ts` does not feel like a design change to the person doing it.
+
+So when work is divided, the split itself must settle this and say it out loud in the task:
+
+- **Which package owns the interface**, and whether this task is allowed to change it.
+- **What exactly changes** — the symbol, the signature, the direction of the dependency.
+- **Who consumes it**, so the task knows whether landing it alone breaks a sibling.
+- If the contract is new, **land it as its own task first** (rule 1) rather than having two
+  tasks invent it in parallel.
+
+A task handed out without that stated will either stop and ask, or guess — and guessing is
+how two packages end up with near-identical types that drift apart.
+
 ## Architecture
 
 Clutch separates webhook **transport** from tenant **business logic**.
