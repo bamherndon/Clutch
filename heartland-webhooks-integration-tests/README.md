@@ -41,6 +41,24 @@ backstop. Don't add a root `jest.config.cjs`; its absence is what keeps a
 bare `npx jest` (which would pick up both directories) from being the thing
 someone reaches for by habit.
 
+### Testing this package
+
+Prefer the queued form over a bare `npm run test:unit`:
+
+```bash
+npm run test:queued -w heartland-webhooks-integration-tests    # from the repo root
+# or, from this directory:
+npm run test:queued
+```
+
+It submits `npm run test:unit` to `scripts/test-runner.sh`, which takes an exclusive,
+repo-wide lock first — so it queues behind another agent's build instead of competing with
+it for memory (see [ADR-0010](../design/adr/0010-serialized-test-runs.md)). Every package
+in this repo exposes `test:queued` under the same name for the same reason. This package's
+`test:queued` is the one place that name needs a caveat: it submits `test:unit`, **never**
+`test:integration` — the latter makes real AWS and Heartland calls and must stay off any
+automatic path, which is the whole point of the split above.
+
 ## Running it
 
 ### Credentials

@@ -264,3 +264,22 @@ without the other.
 
 Jest runs with `maxWorkers: 1`. Every suite loads `aws-cdk-lib`, which is large enough
 that parallel workers exhaust memory and fail with a bare `Killed` and no failing test.
+Unlike every other package in this repo, that `1` is hardcoded rather than read from
+`CLUTCH_JEST_WORKERS` — measured: one extra worker here costs roughly 450 MiB, versus
+60-140 MiB elsewhere, because each worker pays the `aws-cdk-lib` cost again. See
+[ADR-0010](../design/adr/0010-serialized-test-runs.md).
+
+### Testing this package
+
+Prefer the queued form over a bare `npm test`:
+
+```bash
+npm run test:queued -w heartland-webhooks-infrastructure    # from the repo root
+# or, from this directory:
+npm run test:queued
+```
+
+It submits `npm test` to `scripts/test-runner.sh`, which takes an exclusive, repo-wide lock
+first — so it queues behind another agent's build instead of competing with it for memory
+(see [ADR-0010](../design/adr/0010-serialized-test-runs.md)). Every package in this repo
+exposes `test:queued` under the same name for the same reason.

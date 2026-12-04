@@ -13,6 +13,7 @@
     "lint:fix": "npx eslint . --ext .ts,.js --fix",
     "build": "npm run lint && npm test && tsc",
     "test": "jest --coverage",
+    "test:queued": "../scripts/test-runner.sh npm test",
     "synth": "npx cdk synth -c allowPlaceholderCode=true",
     "synth:quiet": "npx cdk synth -c allowPlaceholderCode=true --quiet"
   },

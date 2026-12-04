@@ -347,6 +347,22 @@ npm test             # jest with coverage
 npm run build        # lint + test + tsc
 ```
 
+### Testing this package
+
+Prefer the queued form over a bare `npm test`:
+
+```bash
+npm run test:queued -w heartland-webhooks-core    # from the repo root
+# or, from this directory:
+npm run test:queued
+```
+
+It submits `npm test` to `scripts/test-runner.sh`, which takes an exclusive, repo-wide lock
+before running it — so it queues behind another agent's build instead of running
+concurrently and competing for memory, which has previously taken this machine down (see
+[ADR-0010](../design/adr/0010-serialized-test-runs.md)). Every package in this repo exposes
+`test:queued` under the same name for the same reason.
+
 ## Design
 
 [`design/`](./design) is this package's design record — the webhook lifecycle, the tenancy

@@ -32,6 +32,13 @@ module.exports = {
   // Two is enough to overlap I/O-bound suites and small enough that the whole
   // repo's builds stay bounded when something else is running. These suites
   // are fast; the time this costs is not worth the failure it prevents.
-  maxWorkers: 2,
+  //
+  // Driven by CLUTCH_JEST_WORKERS rather than hardcoded, with 2 kept as the
+  // default: a bare, unqueued `npm test` is the unsafe path (nothing stops
+  // it running alongside another agent's build) and must stay conservative.
+  // scripts/test-runner.sh sets the env var higher only because it holds the
+  // exclusion lock first — see issue #53 and CLAUDE.md. Raising the literal
+  // `2` here instead would raise it for the unqueued path too.
+  maxWorkers: Number(process.env.CLUTCH_JEST_WORKERS) || 2,
   workerIdleMemoryLimit: '512MB',
 };

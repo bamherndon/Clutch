@@ -119,6 +119,21 @@ This package resolves `heartland-webhooks-core` through the workspace symlink to
 `dist/`, exactly as a published consumer would. Running its tests alone in a checkout that
 has never been built needs `npm run build -w heartland-webhooks-core` first.
 
+### Testing this package
+
+Prefer the queued form over a bare `npm test`:
+
+```bash
+npm run test:queued -w heartland-webhooks-logging-handler    # from the repo root
+# or, from this directory:
+npm run test:queued
+```
+
+It submits `npm test` to `scripts/test-runner.sh`, which takes an exclusive, repo-wide lock
+first — so it queues behind another agent's build instead of competing with it for memory
+(see [ADR-0010](../design/adr/0010-serialized-test-runs.md)). Every package in this repo
+exposes `test:queued` under the same name for the same reason.
+
 No test makes a network call or touches AWS. `tests/helpers/recording-logger.ts` is a
 `Logger` that keeps every line it was given, so tests can assert on what was logged *and*
 on what was withheld — the withheld-value assertions are the ones that actually prove the

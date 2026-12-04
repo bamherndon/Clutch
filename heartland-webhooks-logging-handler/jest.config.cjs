@@ -16,6 +16,11 @@ module.exports = {
   collectCoverage: true,
   // Bounded worker pool, for the reason spelled out in core's config: a fixed
   // count, because core count does not predict available memory.
-  maxWorkers: 2,
+  //
+  // Driven by CLUTCH_JEST_WORKERS with 2 as the default, matching every
+  // other package: the default is what a bare, unqueued `npm test` gets, and
+  // it has to stay conservative. scripts/test-runner.sh raises the env var
+  // only while holding the exclusion lock. See issue #53 / CLAUDE.md.
+  maxWorkers: Number(process.env.CLUTCH_JEST_WORKERS) || 2,
   workerIdleMemoryLimit: '512MB',
 };

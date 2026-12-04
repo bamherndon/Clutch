@@ -30,12 +30,68 @@ npm workspaces; install once at the root.
 
 ```bash
 npm install          # all workspaces
-npm run build        # lint + test + tsc, every package
-npm test             # tests only
-npm run lint         # lint only
 ```
 
-Per package:
+**Do not run `npm run build` (or the full `npm test`) at the root on this machine.**
+CI (`.github/workflows/ci.yml`) runs `npm ci && npm run build` on every pull request and
+every push to `main`, and CI is the real gate. Duplicating that command locally is build
+*concurrency* — several heavy builds resident at once — and that is exactly what has
+repeatedly exhausted this machine's 12 cores / 7.8 GB of RAM. See
+[ADR-0010](design/adr/0010-serialized-test-runs.md) for the incident this guidance exists
+to prevent a repeat of, and read it before "simplifying" any of what follows.
+
+### Queued scripts — the normal way to run anything heavy
+
+Every workspace exposes the **same script name**, `test:queued`, so the command to test a
+package is derivable without opening that package's `package.json`:
+
+```bash
+npm run test:queued -w <package>     # from the root
+# or, from inside the package directory:
+npm run test:queued
+```
+
+It hands the package's own test command to `scripts/test-runner.sh`, which takes an
+exclusive lock before running it and releases it after. The lock lives at
+`$(git rev-parse --git-common-dir)/clutch-test-runner.lock`, which resolves to the main
+checkout's `.git` from inside any linked worktree — so every agent working this repo,
+regardless of which worktree it's in, queues behind the same lock, while a separate clone
+gets its own. A silent wait is indistinguishable from a hang, so the runner announces who
+holds the lock and for how long, polls a progress line, and times out rather than waiting
+forever (`CLUTCH_TEST_RUNNER_TIMEOUT`, default 900s) — it never no-ops the lock just because
+`flock` might be missing; that would silently reintroduce the thrashing it exists to
+prevent. It no-ops *only* under CI (`CI` is set), because a fresh CI runner already has the
+machine to itself.
+
+**Name matches everywhere except what it submits.** Five workspaces have `test:queued` —
+`heartland-webhooks-core`, `heartland-webhooks-dispatcher`, `heartland-webhooks-infrastructure`,
+`heartland-webhooks-logging-handler`, and `heartland-webhooks-integration-tests`. The last
+is the one exception worth knowing before you go looking at its `package.json`: its
+`test:queued` submits `test:unit`, **never** `test:integration` — the integration suite
+makes real AWS and Heartland calls and must never be reachable from an automatic path. See
+that package's README.
+
+The root has its own queued script for "run what CI runs," locally, under the same lock:
+
+```bash
+npm run ci:queued    # scripts/test-runner.sh npm run ci:local  (npm ci && npm run build)
+```
+
+**Why the queue exists:** build concurrency, not build speed, is what took this machine
+down. Several agents each running a build at once once produced eight node processes
+holding 6.5 GB of 7.8 GB, and the kernel killed a browser — not any of the builds —
+because the OOM killer picks the most killable process, not the one responsible. Shrinking
+every run (`maxWorkers: '50%'`, then a fixed `2` — #50, #52) treated the symptom: it made
+every run slower to survive a case that only arises when runs overlap, and "one agent at a
+time" was a convention nothing enforced. The queue inverts the trade: overlap becomes
+waiting instead of thrashing, and *because* a queued run is exclusive, it can then afford
+more workers than the unqueued default — see "Jest worker pools" below. The queue is easy
+to mistake for unnecessary ceremony around what looks like a single shell script; it is the
+only thing standing between "an agent's build is slow" and "the OOM killer picks what dies
+next." Full design and alternatives considered: [ADR-0010](design/adr/0010-serialized-test-runs.md).
+
+Once you don't need the queue — nothing else is running, or you're iterating quickly and
+accept the risk — the plain per-package commands still work:
 
 ```bash
 cd heartland-webhooks-core
@@ -44,24 +100,36 @@ npm test
 npx jest tests/lambda/create-transaction-lambda.test.ts   # single file
 ```
 
-**Every `jest.config.cjs` caps its worker pool at a small fixed number, and the caps are
-load-bearing.** Jest sizes its pool by core count while the binding constraint is memory —
-each worker holds its own ts-jest compiler — so the default of one-worker-per-core exhausts
-a developer machine. Measured on a 12-core / 8 GB laptop, core's build alone peaked at
-2183 MiB across 16 processes under `maxWorkers: '50%'`, versus 1234 MiB across 12 under
-`maxWorkers: 2`.
+### Jest worker pools
 
-A **fixed count, not a fraction**: core count does not predict available memory, and the
-fraction is what produced a system-wide OOM — eight node processes holding 6.5 GB of
-7.8 GB, after which the kernel killed a browser, because the OOM killer picks the most
-killable process rather than the one responsible. `workerIdleMemoryLimit` prevents a worker
-accumulating retained heap across suites (exit 137, a bare `Killed`, no failing test
-named); `maxWorkers` bounds how many do so at once. Do not remove or raise either to make a
-suite faster. `heartland-webhooks-infrastructure` pins `maxWorkers: 1` because every suite
-there loads `aws-cdk-lib`.
+**Every `jest.config.cjs` caps its worker pool, and the caps are load-bearing.** Jest sizes
+its pool by core count while the binding constraint is memory — each worker holds its own
+ts-jest compiler — so the default of one-worker-per-core exhausts a developer machine.
+Measured on this 12-core / 7.8 GB machine, core's suite alone peaked at 2183 MiB across 16
+processes under the old `maxWorkers: '50%'`, versus 1234 MiB across 12 under a fixed `2`.
 
-Prefer building the workspace you changed (`npm run build -w <package>`) over the root
-build while iterating; the root build is the pre-push check.
+Four of the five packages (core, dispatcher, logging-handler, integration-tests' unit
+config) read a single env var with the conservative value kept as the default:
+
+```js
+maxWorkers: Number(process.env.CLUTCH_JEST_WORKERS) || 2,
+```
+
+A bare, unqueued `npm test` always gets `2` — that path has no exclusion and must stay
+conservative. `scripts/test-runner.sh` sets `CLUTCH_JEST_WORKERS=4` only because it holds
+the lock first, so nothing else is testing or building at the same time. Raising the
+literal default instead of gating it behind the env var would raise it for the unqueued
+path too, which is the one case that can't afford it.
+
+`heartland-webhooks-infrastructure` is the deliberate exception: it stays hardcoded at
+`maxWorkers: 1` and does **not** read the env var. Measured: going from 1 to 2 workers there
+costs about 450 MiB for one additional worker, versus roughly 60-140 MiB per worker in the
+other packages, because every suite in that package loads `aws-cdk-lib` and each worker
+pays that cost again. Don't wire it to `CLUTCH_JEST_WORKERS` without re-measuring.
+
+`workerIdleMemoryLimit: '512MB'` stays on every config regardless of `maxWorkers` — it
+prevents a single worker accumulating retained heap across suites (exit 137, a bare
+`Killed`, no failing test named), which `maxWorkers` alone does not fix.
 
 `heartland-webhooks-infrastructure` compiles against core's `dist`, so build it from the
 root (npm orders workspace scripts topologically and the declared dependency puts core
@@ -73,11 +141,14 @@ first). It also has `npm run synth` — `cdk synth` with placeholder Lambda code
 `.github/workflows/ci.yml` runs `npm ci && npm run build` on Node 20 for every pull
 request and every push to `main`. Because the root `build` fans out with
 `--workspaces --if-present`, a new package is covered as soon as it declares a `build`
-script — no workflow edit needed.
+script — no workflow edit needed. CI does not use the queue (`CI` is set, so
+`scripts/test-runner.sh` no-ops the lock) and does not need to — a fresh runner has the
+machine to itself, which is exactly the condition the lock exists to approximate locally.
 
-`npm run build` is the same command CI runs, so a green local build means a green CI run.
-Run it before pushing. Note CI uses `npm ci`, which fails if `package-lock.json` is out of
-sync with a `package.json`; commit the lockfile alongside any dependency change.
+`npm run ci:queued` runs the same command locally, under the lock, if you want to mirror CI
+before pushing. It is optional, not a required ritual — CI is the actual gate. Note CI uses
+`npm ci`, which fails if `package-lock.json` is out of sync with a `package.json`; commit
+the lockfile alongside any dependency change.
 
 ## Packages
 
@@ -95,7 +166,8 @@ sync with a `package.json`; commit the lockfile alongside any dependency change.
   an allowlist of safe scalar values and never the record itself.
 - `heartland-webhooks-integration-tests` — tests that run against the deployed **shadow**
   environment instead of a mock. Has a `test:integration` script but no `test` script, so it
-  never joins `npm run build`; see its README for how to run it and what it depends on.
+  never joins `npm run build`; see its README for how to run it and what it depends on. Its
+  `test:queued` submits `test:unit`, never `test:integration` — see "Queued scripts" above.
 
 ## Scope work by package
 

@@ -12,7 +12,8 @@
     "lint:fix": "npx eslint . --ext .ts,.js --fix",
     "build": "npm run lint && npm test && tsc",
     "test": "jest --coverage",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --coverage",
+    "test:queued": "../scripts/test-runner.sh npm test"
   },
   "license": "MIT",
   "dependencies": {},
