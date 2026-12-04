@@ -3,9 +3,16 @@ import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as actions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import { Construct } from 'constructs';
 
+import {
+  CLUTCH_ENVIRONMENT_ENV,
+  ClutchEnvironment,
+  heartlandSecretPath,
+  requireClutchEnvironment,
+} from '../clutch-environment';
 import { publisherEnvironment } from '../publishing/environment';
 import {
   WEBHOOK_EVENTS,
@@ -29,6 +36,15 @@ import { WebhookQueues } from './webhook-queues';
  * `Function`s itself, because it has to know the dispatcher's timeout to
  * derive and check the queue's visibility timeout, and an `IFunction` does not
  * expose one.
+ *
+ * `environment` ([#45](https://github.com/bamherndon/Clutch/issues/45)) is a
+ * required prop, not a stack-level convention: it is threaded directly into
+ * the webhook URL, the reserved Heartland secret path, and both Lambdas'
+ * environment variables, so every environment-scoped name in this construct
+ * traces back to the same value rather than to a prefix someone remembered to
+ * apply. `WebhookPipelineStack` instantiates this construct once per
+ * environment; this construct itself knows nothing about the other
+ * environment and holds no reference to any of its resources.
  */
 
 /**
@@ -69,6 +85,18 @@ export interface WebhookPipelineAlarmOptions {
 }
 
 export interface WebhookPipelineProps {
+  /**
+   * Which deployment this is: `live` or `shadow`.
+   *
+   * Required, with no default — see
+   * [issue #45](https://github.com/bamherndon/Clutch/issues/45) and
+   * `design/adr/0001-two-environments-one-account.md` in this package. It is
+   * threaded into the webhook URL, the reserved Heartland secret path, and
+   * every Lambda's environment, so a resource in this construct cannot be
+   * declared without knowing which deployment it belongs to.
+   */
+  environment: ClutchEnvironment;
+
   /**
    * Tenants with a registered endpoint.
    *
@@ -139,6 +167,7 @@ export interface WebhookPipelineProps {
 }
 
 export class WebhookPipeline extends Construct {
+  readonly environment: ClutchEnvironment;
   readonly queues: WebhookQueues;
   readonly receiver: lambda.Function;
   readonly receiverFunctionUrl: lambda.FunctionUrl;
@@ -147,11 +176,18 @@ export class WebhookPipeline extends Construct {
   readonly alarmTopic: sns.ITopic;
   readonly alarms: cloudwatch.Alarm[] = [];
 
+  /** Reserved path for this environment's Heartland credentials. Unpopulated
+   * until the real receiver entry point (#30) loads them. */
+  readonly heartlandSecret: secretsmanager.Secret;
+
   /** The URLs to register with Heartland, one per tenant per event. */
   readonly endpoints: WebhookEndpoint[];
 
   constructor(scope: Construct, id: string, props: WebhookPipelineProps) {
     super(scope, id);
+
+    const environment = requireClutchEnvironment(props.environment);
+    this.environment = environment;
 
     const events = props.events ?? WEBHOOK_EVENTS;
     const dispatcherTimeout = props.dispatcher.timeout ?? Duration.minutes(2);
@@ -175,14 +211,28 @@ export class WebhookPipeline extends Construct {
       maxReceiveCount: props.maxReceiveCount,
     });
 
+    // Reserves this environment's Heartland secret path
+    // (`clutch/<environment>/heartland`) so a misconfigured deployment cannot
+    // default to another environment's credentials — the "shadow config
+    // accidentally naming a live tenant" failure mode #45 calls out as the
+    // dangerous one. Nothing populates it here; that is additive work for
+    // whichever issue wires up the real receiver entry point (#30).
+    this.heartlandSecret = new secretsmanager.Secret(this, 'HeartlandSecret', {
+      secretName: heartlandSecretPath(environment),
+      description:
+        `Heartland credentials for Clutch's ${environment} environment. ` +
+        'Populated out of band — this stack only reserves the name and ' +
+        "grants the receiver's role read access to it.",
+    });
+
     this.receiver = new lambda.Function(this, 'Receiver', {
       runtime: props.receiver.runtime ?? DEFAULT_LAMBDA_RUNTIME,
       handler: props.receiver.handler,
       code: props.receiver.code,
       description:
         props.receiver.description ??
-        'Receives a Heartland webhook trigger, fetches the authoritative ' +
-          'record, and enqueues it',
+        `Receives a Heartland webhook trigger (${environment}), fetches ` +
+          'the authoritative record, and enqueues it',
       // Short on purpose: the fetch is on the synchronous path, so the
       // receiver's retry budget has to stay small (ADR-0007). Durability
       // comes from the queue and the core DLQ, not from retrying harder.
@@ -195,6 +245,7 @@ export class WebhookPipeline extends Construct {
           workQueueUrl: this.queues.workQueue.queueUrl,
           coreDlqUrl: this.queues.coreDeadLetterQueue.queueUrl,
         }),
+        [CLUTCH_ENVIRONMENT_ENV]: environment,
       },
     });
 
@@ -205,16 +256,25 @@ export class WebhookPipeline extends Construct {
     this.queues.workQueue.grantSendMessages(this.receiver);
     this.queues.coreDeadLetterQueue.grantSendMessages(this.receiver);
 
+    // Scoped to this environment's own secret (CDK's grantRead uses the
+    // secret's own ARN, never a wildcard) — the receiver can never end up
+    // reading another environment's Heartland credentials through this
+    // grant, because there is no other secret in scope to grant.
+    this.heartlandSecret.grantRead(this.receiver);
+
     this.dispatcher = new lambda.Function(this, 'Dispatcher', {
       runtime: props.dispatcher.runtime ?? DEFAULT_LAMBDA_RUNTIME,
       handler: props.dispatcher.handler,
       code: props.dispatcher.code,
       description:
         props.dispatcher.description ??
-        'Consumes the work queue and runs the tenant handler',
+        `Consumes the work queue and runs the tenant handler (${environment})`,
       timeout: dispatcherTimeout,
       memorySize: props.dispatcher.memorySize ?? 512,
-      environment: props.dispatcher.environment,
+      environment: {
+        ...props.dispatcher.environment,
+        [CLUTCH_ENVIRONMENT_ENV]: environment,
+      },
     });
 
     this.dispatcher.addEventSource(
@@ -237,6 +297,8 @@ export class WebhookPipeline extends Construct {
         functionUrl: this.receiverFunctionUrl,
         rateLimit: props.edge?.rateLimit,
         rateLimitWindow: props.edge?.rateLimitWindow,
+        comment: `Clutch Heartland webhook receiver — ${environment} ` +
+          '(WAF per-IP rate limiting)',
         // Signed requests and a publicly callable Function URL are mutually
         // exclusive: origin access control signs with SigV4, which only
         // verifies against an AWS_IAM Function URL.
@@ -244,11 +306,11 @@ export class WebhookPipeline extends Construct {
       });
     }
 
-    this.endpoints = this.buildEndpoints(props.tenantIds, events);
+    this.endpoints = this.buildEndpoints(props.tenantIds, events, environment);
     this.alarmTopic =
       props.alarms?.topic ??
       new sns.Topic(this, 'AlarmTopic', {
-        displayName: 'Clutch webhook pipeline alarms',
+        displayName: `Clutch webhook pipeline alarms (${environment})`,
       });
     this.addAlarms(props.alarms ?? {});
     this.addOutputs();
@@ -293,11 +355,12 @@ export class WebhookPipeline extends Construct {
    */
   private buildEndpoints(
     tenantIds: readonly string[],
-    events: readonly WebhookEvent[]
+    events: readonly WebhookEvent[],
+    environment: ClutchEnvironment
   ): WebhookEndpoint[] {
     const edge = this.edge;
-    return webhookEndpointsFrom(tenantIds, events, (tenantId, event) => {
-      const path = webhookPath(tenantId, event);
+    return webhookEndpointsFrom(tenantIds, events, environment, (tenantId, event) => {
+      const path = webhookPath(tenantId, event, environment);
       return edge
         ? `https://${edge.domainName}${path}`
         : `${this.receiverFunctionUrl.url}${path.slice(1)}`;
@@ -476,6 +539,12 @@ export class WebhookPipeline extends Construct {
       'AlarmTopicArn',
       this.alarmTopic.topicArn,
       'Subscribe here to be told when the pipeline is unhealthy'
+    );
+    this.output(
+      'HeartlandSecretArn',
+      this.heartlandSecret.secretArn,
+      `Populate this with the ${this.environment} tenant's Heartland ` +
+        'credentials; nothing reads it yet'
     );
   }
 

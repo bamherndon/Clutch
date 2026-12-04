@@ -2,6 +2,7 @@ import { Duration } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 
 import {
+  CLUTCH_ENVIRONMENT_ENV,
   CORE_DLQ_URL_ENV,
   WORK_QUEUE_URL_ENV,
 } from '../src';
@@ -101,7 +102,7 @@ describe('the receiver', () => {
     };
 
     expect(Object.keys(environment.Variables).sort()).toEqual(
-      [WORK_QUEUE_URL_ENV, CORE_DLQ_URL_ENV].sort()
+      [WORK_QUEUE_URL_ENV, CORE_DLQ_URL_ENV, CLUTCH_ENVIRONMENT_ENV].sort()
     );
     expect(JSON.stringify(environment.Variables[WORK_QUEUE_URL_ENV])).toContain(
       'WorkQueue'
@@ -109,6 +110,25 @@ describe('the receiver', () => {
     expect(JSON.stringify(environment.Variables[CORE_DLQ_URL_ENV])).toContain(
       'CoreDeadLetterQueue'
     );
+  });
+
+  it('tells the receiver and the dispatcher which environment they are', () => {
+    // The answer to "how do I tell from a log line which environment I'm
+    // reading" — every Lambda carries its own environment rather than
+    // leaving it to be inferred from a queue ARN.
+    const { template } = synthPipeline({ environment: 'shadow' });
+    const receiverEnv = receiverFunction(template).Environment as {
+      Variables: Record<string, unknown>;
+    };
+    expect(receiverEnv.Variables[CLUTCH_ENVIRONMENT_ENV]).toBe('shadow');
+
+    const dispatcherFn = Object.entries(
+      resources(template, 'AWS::Lambda::Function')
+    ).find(([logicalId]) => logicalId.includes('Dispatcher'));
+    const dispatcherEnv = dispatcherFn?.[1].Properties.Environment as {
+      Variables: Record<string, unknown>;
+    };
+    expect(dispatcherEnv.Variables[CLUTCH_ENVIRONMENT_ENV]).toBe('shadow');
   });
 
   it('keeps caller-supplied environment variables', () => {
@@ -325,8 +345,61 @@ describe('webhook URLs', () => {
         'CoreDeadLetterQueueUrl',
         'HandlerDeadLetterQueueUrl',
         'AlarmTopicArn',
+        'HeartlandSecretArn',
       ])
     );
+  });
+
+  it('appends the environment, not the tenant or event, as the third segment', () => {
+    const { stack: live } = synthPipeline({ environment: 'live' });
+    const { stack: shadow } = synthPipeline({ environment: 'shadow' });
+
+    expect(live.pipeline.endpoints[0].url).toMatch(/\/bamherndon\/transaction\/live$/);
+    expect(shadow.pipeline.endpoints[0].url).toMatch(
+      /\/bamherndon\/transaction\/shadow$/
+    );
+  });
+});
+
+describe('the Heartland secret', () => {
+  it('reserves a path with the environment in it', () => {
+    const { template } = synthPipeline({ environment: 'shadow' });
+    template.hasResourceProperties('AWS::SecretsManager::Secret', {
+      Name: 'clutch/shadow/heartland',
+    });
+  });
+
+  it('differs between environments', () => {
+    const { template: live } = synthPipeline({ environment: 'live' });
+    const { template: shadow } = synthPipeline({ environment: 'shadow' });
+    expect(onlyResource(live, 'AWS::SecretsManager::Secret').Name).toBe(
+      'clutch/live/heartland'
+    );
+    expect(onlyResource(shadow, 'AWS::SecretsManager::Secret').Name).toBe(
+      'clutch/shadow/heartland'
+    );
+  });
+
+  it('grants the receiver read access on a specific ARN, never a wildcard', () => {
+    const { template } = synthPipeline();
+    const policies = Object.values(resources(template, 'AWS::IAM::Policy'));
+    const secretPolicy = policies.find((policy) =>
+      JSON.stringify(policy.Properties).includes('secretsmanager:GetSecretValue')
+    );
+    expect(secretPolicy).toBeDefined();
+    const rendered = JSON.stringify(secretPolicy?.Properties);
+    expect(rendered).toContain('HeartlandSecret');
+    // A wildcard resource on a secret grant is exactly the hole #45 warns
+    // about: it would widen silently to cover a secret created later,
+    // including one belonging to the other environment.
+    expect(rendered).not.toMatch(/"Resource":\s*"\*"/);
+  });
+});
+
+describe('isolation markers visible outside the stack contents', () => {
+  it('tags every resource with its environment', () => {
+    const { stack } = synthPipeline({ environment: 'shadow' });
+    expect(stack.tags.tagValues()['clutch:environment']).toBe('shadow');
   });
 });
 

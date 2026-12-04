@@ -11,12 +11,26 @@
  * whole point: `https://<fn-url>/<tenantId>/<event>` cannot be fat-fingered
  * into something that resolves to no tenant, because nobody types it.
  *
+ * [Issue #45](https://github.com/bamherndon/Clutch/issues/45) extends the same
+ * reasoning to the environment: every path also carries a required `live` or
+ * `shadow` segment, trailing the tenant and event rather than leading them, so
+ * core's `fromPathSegment(0)` resolver — which reads the tenant id from
+ * segment 0 under ADR-0011 — is untouched. A registration cannot be pointed at
+ * the wrong environment by editing one segment of someone else's URL, because
+ * the environment segment is always there to notice, and building a path or
+ * URL without one is a compile error here, not a runtime surprise.
+ *
  * Deliberately free of any `aws-cdk-lib` import. These are string rules, they
  * are the rules a human registering a webhook by hand needs too, and keeping
  * them unit-testable without a `Stack` is worth more than the convenience of
  * resolving a CDK token in here. Tokens are rejected on purpose — see
  * {@link webhookUrl}.
  */
+
+import {
+  CLUTCH_ENVIRONMENTS,
+  ClutchEnvironment,
+} from './clutch-environment';
 
 /** The short event name that appears in the URL path. */
 export type WebhookEvent = 'transaction' | 'item';
@@ -52,28 +66,37 @@ const TENANT_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export interface WebhookEndpoint {
   tenantId: string;
   event: WebhookEvent;
+  /** Which deployment this endpoint belongs to. */
+  environment: ClutchEnvironment;
   /** The Heartland event name this endpoint is registered against. */
   heartlandEventName: string;
-  /** `/<tenantId>/<event>` */
+  /** `/<tenantId>/<event>/<environment>` */
   path: string;
   /** The full URL to register with Heartland. */
   url: string;
 }
 
 /**
- * `/<tenantId>/<event>` — the path half of a webhook URL.
+ * `/<tenantId>/<event>/<environment>` — the path half of a webhook URL.
  *
  * This is the function a CDK construct uses, because the host half is a
  * CloudFormation token at synth time and there is nothing useful to validate
  * about it. The tenant segment is validated here, so a construct that joins a
- * domain to this path cannot produce a tenant-less URL.
+ * domain to this path cannot produce a tenant-less URL — and, as of #45, the
+ * same is true of the environment: it trails the event rather than leading
+ * the path, so segment 0 stays the tenant id core's `fromPathSegment(0)`
+ * resolver reads.
  */
-export function webhookPath(tenantId: string, event: WebhookEvent): string {
-  return `/${requireTenantId(tenantId)}/${requireEvent(event)}`;
+export function webhookPath(
+  tenantId: string,
+  event: WebhookEvent,
+  environment: ClutchEnvironment
+): string {
+  return `/${requireTenantId(tenantId)}/${requireEvent(event)}/${requireEnvironmentSegment(environment)}`;
 }
 
 /**
- * The full URL to register, from a base URL and a tenant.
+ * The full URL to register, from a base URL, a tenant, and an environment.
  *
  * `baseUrl` must be an origin — `https://host`, with no path of its own. A
  * base URL carrying a path would push the tenant off segment 0, which is where
@@ -85,13 +108,15 @@ export function webhookPath(tenantId: string, event: WebhookEvent): string {
 export function webhookUrl(
   baseUrl: string,
   tenantId: string,
-  event: WebhookEvent
+  event: WebhookEvent,
+  environment: ClutchEnvironment
 ): string {
-  return `${requireOrigin(baseUrl)}${webhookPath(tenantId, event)}`;
+  return `${requireOrigin(baseUrl)}${webhookPath(tenantId, event, environment)}`;
 }
 
 /**
- * Every endpoint for a set of tenants — the list a deployment registers.
+ * Every endpoint for a set of tenants in one environment — the list a
+ * deployment registers.
  *
  * Rejects duplicate tenant ids: two endpoints with the same URL registered
  * against the same event means one tenant's webhook is quietly delivering
@@ -100,11 +125,12 @@ export function webhookUrl(
 export function webhookEndpoints(
   baseUrl: string,
   tenantIds: readonly string[],
+  environment: ClutchEnvironment,
   events: readonly WebhookEvent[] = WEBHOOK_EVENTS
 ): WebhookEndpoint[] {
   const origin = requireOrigin(baseUrl);
-  return endpointsFor(tenantIds, events, (tenantId, event) =>
-    webhookUrl(origin, tenantId, event)
+  return endpointsFor(tenantIds, events, environment, (tenantId, event) =>
+    webhookUrl(origin, tenantId, event, environment)
   );
 }
 
@@ -113,31 +139,35 @@ export function webhookEndpoints(
  *
  * Takes a `(tenantId, event) => url` so a caller holding an unresolved
  * CloudFormation domain name can join it itself; everything else about the
- * list — tenant validation, duplicate rejection, the Heartland event names —
- * stays in one place.
+ * list — tenant validation, duplicate rejection, the Heartland event names,
+ * the environment segment — stays in one place.
  */
 export function webhookEndpointsFrom(
   tenantIds: readonly string[],
   events: readonly WebhookEvent[],
+  environment: ClutchEnvironment,
   urlFor: (tenantId: string, event: WebhookEvent) => string
 ): WebhookEndpoint[] {
-  return endpointsFor(tenantIds, events, urlFor);
+  return endpointsFor(tenantIds, events, environment, urlFor);
 }
 
 function endpointsFor(
   tenantIds: readonly string[],
   events: readonly WebhookEvent[],
+  environment: ClutchEnvironment,
   urlFor: (tenantId: string, event: WebhookEvent) => string
 ): WebhookEndpoint[] {
   const ids = requireTenantIds(tenantIds);
   const wanted = requireEvents(events);
+  const env = requireEnvironmentSegment(environment);
 
   return ids.flatMap((tenantId) =>
     wanted.map((event) => ({
       tenantId,
       event,
+      environment: env,
       heartlandEventName: HEARTLAND_EVENT_NAMES[event],
-      path: webhookPath(tenantId, event),
+      path: webhookPath(tenantId, event, env),
       url: urlFor(tenantId, event),
     }))
   );
@@ -209,6 +239,31 @@ function requireEvent(event: WebhookEvent): WebhookEvent {
     );
   }
   return event;
+}
+
+/**
+ * The environment segment, validated the same way the tenant id is.
+ *
+ * A missing or misspelled environment is exactly the "shadow config
+ * accidentally naming a live tenant" failure mode #45 was written to rule
+ * out — so, like the tenant id, there is no default and no fallback here.
+ */
+function requireEnvironmentSegment(
+  environment: ClutchEnvironment
+): ClutchEnvironment {
+  if (typeof environment !== 'string' || environment.length === 0) {
+    return fail(
+      'an environment is required in every webhook URL (see issue #45); ' +
+        `got ${JSON.stringify(environment)}`
+    );
+  }
+  if (!CLUTCH_ENVIRONMENTS.includes(environment)) {
+    return fail(
+      `unknown environment ${JSON.stringify(environment)}; known ` +
+        `environments: ${CLUTCH_ENVIRONMENTS.join(', ')}`
+    );
+  }
+  return environment;
 }
 
 /**
