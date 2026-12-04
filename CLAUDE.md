@@ -44,14 +44,21 @@ npm test
 npx jest tests/lambda/create-transaction-lambda.test.ts   # single file
 ```
 
-**Every `jest.config.cjs` caps its worker pool, and the caps are load-bearing.** Jest sizes
-its pool by core count while the binding constraint is memory — each worker holds its own
-ts-jest compiler — so the default of one-worker-per-core exhausts a developer machine when
-more than one package build runs at a time, which is the normal state when several agents
-are working the repo. `workerIdleMemoryLimit` prevents the outright OOM kill (exit 137, a
-bare `Killed`, no failing test named); `maxWorkers` lowers the peak that reaches it. Do not
-remove these to make a suite faster. `heartland-webhooks-infrastructure` pins
-`maxWorkers: 1` rather than a fraction because every suite there loads `aws-cdk-lib`.
+**Every `jest.config.cjs` caps its worker pool at a small fixed number, and the caps are
+load-bearing.** Jest sizes its pool by core count while the binding constraint is memory —
+each worker holds its own ts-jest compiler — so the default of one-worker-per-core exhausts
+a developer machine. Measured on a 12-core / 8 GB laptop, core's build alone peaked at
+2183 MiB across 16 processes under `maxWorkers: '50%'`, versus 1234 MiB across 12 under
+`maxWorkers: 2`.
+
+A **fixed count, not a fraction**: core count does not predict available memory, and the
+fraction is what produced a system-wide OOM — eight node processes holding 6.5 GB of
+7.8 GB, after which the kernel killed a browser, because the OOM killer picks the most
+killable process rather than the one responsible. `workerIdleMemoryLimit` prevents a worker
+accumulating retained heap across suites (exit 137, a bare `Killed`, no failing test
+named); `maxWorkers` bounds how many do so at once. Do not remove or raise either to make a
+suite faster. `heartland-webhooks-infrastructure` pins `maxWorkers: 1` because every suite
+there loads `aws-cdk-lib`.
 
 Prefer building the workspace you changed (`npm run build -w <package>`) over the root
 build while iterating; the root build is the pre-push check.

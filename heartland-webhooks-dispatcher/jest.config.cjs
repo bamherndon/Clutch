@@ -18,7 +18,8 @@ module.exports = {
   collectCoverage: true,
   // Bounded worker pool, for the reason spelled out in core's config: jest
   // sizes its pool by cores while the binding constraint is memory, and each
-  // worker carries its own ts-jest compiler.
-  maxWorkers: '50%',
+  // worker carries its own ts-jest compiler. A fixed count rather than a
+  // fraction, because core count does not predict available memory.
+  maxWorkers: 2,
   workerIdleMemoryLimit: '512MB',
 };
