@@ -97,6 +97,35 @@ sync with a `package.json`; commit the lockfile alongside any dependency change.
   environment instead of a mock. Has a `test:integration` script but no `test` script, so it
   never joins `npm run build`; see its README for how to run it and what it depends on.
 
+## Scope work by package
+
+**Plan every task against exactly one package, and give each package its own task.** The
+package boundary is the unit of work here, not the feature.
+
+This is a cost constraint as much as a design one. A task that spans packages forces whoever
+picks it up to read most of the repo before it can make the first edit — and when the work
+is delegated, that means paying to load the whole codebase into context for each delegate.
+Cutting along package lines keeps each unit's reading list to one `src/`, its tests, and the
+published entrypoints of what it depends on.
+
+It also keeps parallel work from colliding, because packages do not share files. The
+asynchronous rework is the worked example: it was first sliced by feature, every slice
+rewrote the same pipeline file, and nothing could proceed in parallel. Re-cutting it by
+component — each owning its own files and publishing an interface — is what let the pieces
+land independently.
+
+When a change genuinely spans packages:
+
+1. **Split it, with the shared contract first.** Land the types both sides need as their own
+   task, then build each side against real imports rather than a copy. `publishing/` was
+   done this way deliberately so the receiver, the dispatcher, and the deployment could
+   proceed at once.
+2. **Name one owner for the shared files.** Composition and `src/index.ts` belong to a
+   single task; everything else stays out of them and lists what it needs exported. A file
+   two tasks both edit is a conflict scheduled for later.
+3. **Keep cross-package coupling to one adapter module**, so when the other side changes it
+   is one file to fix rather than a scattered search.
+
 ## Architecture
 
 Clutch separates webhook **transport** from tenant **business logic**.
