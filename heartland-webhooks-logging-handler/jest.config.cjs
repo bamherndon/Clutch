@@ -14,4 +14,7 @@ module.exports = {
   coverageDirectory: 'coverage',
   coverageReporters: ['text', 'lcov'],
   collectCoverage: true,
+  // Bounded worker pool, for the reason spelled out in core's config.
+  maxWorkers: '50%',
+  workerIdleMemoryLimit: '512MB',
 };
