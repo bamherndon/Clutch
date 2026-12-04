@@ -19,6 +19,7 @@ to think is the point.
 | [0007](0007-asynchronous-processing-with-dlqs.md) | Asynchronous processing: validate at the edge, enqueue, handle separately | Accepted |
 | [0008](0008-handlers-own-state-idempotency-recovery.md) | Handlers own their state, idempotency, and recovery | Accepted |
 | [0009](0009-handler-specific-contexts.md) | Each handler declares the context it needs | Accepted |
+| [0010](0010-serialized-test-runs.md) | Serialize test and build runs through one lock, then raise parallelism inside a run | Accepted |
 
 0006 and 0007 are implemented, as of the asynchronous rework (epic
 [#14](https://github.com/bamherndon/Clutch/issues/14)): a webhook is treated

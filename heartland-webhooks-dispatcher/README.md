@@ -139,6 +139,21 @@ npm run build          # lint + test + tsc, every package — builds core first
 npm test -w heartland-webhooks-dispatcher    # needs core's dist/ to exist
 ```
 
+### Testing this package
+
+Prefer the queued form over a bare `npm test`:
+
+```bash
+npm run test:queued -w heartland-webhooks-dispatcher    # from the repo root
+# or, from this directory:
+npm run test:queued
+```
+
+It submits `npm test` to `scripts/test-runner.sh`, which takes an exclusive, repo-wide lock
+first — so it queues behind another agent's build instead of competing with it for memory
+(see [ADR-0010](../design/adr/0010-serialized-test-runs.md)). Every package in this repo
+exposes `test:queued` under the same name for the same reason.
+
 This package resolves `heartland-webhooks-core` exactly the way a published consumer does:
 through the workspace symlink, to core's `dist/`. So **core must be built first**, which
 the root `build` does by workspace order. Running this package's tests alone in a checkout

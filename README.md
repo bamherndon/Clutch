@@ -89,12 +89,20 @@ Node.js v20. The repo uses npm workspaces, so install once at the root:
 
 ```bash
 npm install          # installs all workspaces
-npm run build        # lint + test + tsc across all packages
-npm test             # tests only
-npm run lint         # lint only
 ```
 
-Per package:
+**Don't run `npm run build` (or the full root `npm test`) locally.** CI runs `npm ci &&
+npm run build` on every pull request and push to `main`
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and is the real gate; duplicating
+it on a developer machine is build *concurrency*, which has repeatedly exhausted this
+project's development machine's limited RAM. Instead, every package exposes the same
+queued script name, `npm run test:queued -w <package>`, which runs that package's tests
+behind an exclusive, repo-wide lock so overlapping agents queue instead of competing for
+memory — see [CLAUDE.md](CLAUDE.md#commands) for the full convention and
+[ADR-0010](design/adr/0010-serialized-test-runs.md) for why it exists. The root has an
+equivalent, `npm run ci:queued`, for "run what CI runs" locally under the same lock.
+
+Per package, once you don't need the queue:
 
 ```bash
 cd heartland-webhooks-core
@@ -104,8 +112,8 @@ npx jest tests/lambda/create-transaction-lambda.test.ts   # single file
 ```
 
 CI runs `npm ci && npm run build` on Node 20 for every pull request and every push to
-`main` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). That is the same command
-as above, so a green local build means a green CI run.
+`main` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)); that is the command
+`npm run ci:queued` mirrors locally, under the lock, and it is the real gate.
 
 ## Status
 
