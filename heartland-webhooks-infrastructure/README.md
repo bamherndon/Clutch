@@ -2,7 +2,9 @@
 
 The deployment side of the Clutch webhook pipeline: the work queue, both dead-letter
 queues, the receiver's throttling, the alarms, the SQS-backed `EventPublisher`, and
-webhook URL construction.
+webhook URL construction — deployed as **two fully isolated environments, `live` and
+`shadow`, in one AWS account** ([#45](https://github.com/bamherndon/Clutch/issues/45),
+[design/adr/0001](design/adr/0001-two-environments-one-account.md)).
 
 Implements [ADR-0007 — asynchronous processing with DLQs](../design/adr/0007-asynchronous-processing-with-dlqs.md)
 and enforces [ADR-0011 — the tenant id is a required path segment](../heartland-webhooks-core/design/adr/0011-tenant-id-required-in-webhook-url.md).
@@ -37,14 +39,15 @@ Heartland ──POST──▶ CloudFront + WAF ──SigV4──▶ Receiver Fun
 
 ```
 src/
-  app.ts                        CDK app entry (cdk.json points here)
-  webhook-url.ts                tenant-id → URL. No aws-cdk-lib import; pure string rules
+  app.ts                        CDK app entry (cdk.json points here); builds live + shadow
+  clutch-environment.ts         the ClutchEnvironment type and every environment-qualified name
+  webhook-url.ts                tenant-id + event + environment → URL. Pure string rules
   constructs/
     webhook-queues.ts           work queue + both DLQs + the visibility-timeout invariant
     receiver-edge.ts            CloudFront + WAF per-IP rate limiting
-    webhook-pipeline.ts         both Lambdas, the event source, the alarms, the outputs
+    webhook-pipeline.ts         both Lambdas, the event source, the Heartland secret, the alarms
   stacks/
-    webhook-pipeline-stack.ts   a stack holding one pipeline
+    webhook-pipeline-stack.ts   a stack holding one environment's pipeline
   publishing/
     environment.ts              the queue-URL env var names, written and read from one place
     sqs-event-publisher.ts      the SQS-backed EventPublisher
@@ -53,6 +56,60 @@ src/
 The CDK app entry is `src/app.ts` rather than the conventional `bin/`, so one
 `tsconfig.json` with `rootDir: src` typechecks everything the package ships — including
 the entry point, which is the file most likely to break a deploy.
+
+## Two environments, one account
+
+`createApp` builds two stacks, `ClutchWebhooksLive` and `ClutchWebhooksShadow`, from the
+same construct definitions — never two copies of the wiring. Both deploy to the same AWS
+account today (whatever `CDK_DEFAULT_ACCOUNT` resolves to, or a `-c
+liveAccountId=…`/`-c shadowAccountId=…` override per environment), and both run the same
+Lambda bundle: #45 is explicit that `live` and `shadow` must not diverge in handler code,
+only in isolation. The full reasoning, including why one account rather than two, and what
+moving `shadow` to its own account later actually requires, is
+[design/adr/0001](design/adr/0001-two-environments-one-account.md).
+
+**Every environment-qualified name lives in `src/clutch-environment.ts`.**
+`ClutchEnvironment` is `'live' | 'shadow'`, and `environment` is a required prop on
+`WebhookPipelineProps` with no default — a resource cannot be declared in this construct
+without knowing which environment it belongs to. Where a name can be left CDK-generated
+(the queues, both DLQs, the Lambda functions themselves) it is, because a generated name is
+already stack-scoped and therefore unique per environment for free. Only names a human or
+an external system reads literally carry the environment explicitly:
+
+| What | Where the environment appears |
+| --- | --- |
+| Webhook URL | `/<tenantId>/<event>/<environment>` — trailing, not leading, so core's `fromPathSegment(0)` resolver still reads the tenant id from segment 0 |
+| Heartland secret | `clutch/<environment>/heartland` (`heartlandSecretPath`) |
+| Web ACL | `<stackName>-receiver`, and the stack name is `ClutchWebhooks<Live\|Shadow>` |
+| Every alarm | `<stackName>-<alarm>`, same reasoning |
+| Both Lambdas | a `CLUTCH_ENVIRONMENT` environment variable — **this is how you tell from a log line which environment you are reading** |
+| Every resource | a `clutch:environment` stack tag, visible in the console without reading a name |
+
+**How isolation is actually verified, not just named.** `tests/isolation.test.ts`
+synthesizes both stacks in one `App` — the only test file in this package that does — and
+asserts: no IAM policy in either stack grants a resource whose ARN carries the other
+environment's identity; no `sqs:`/`secretsmanager:` grant has a wildcard `Resource`;
+neither stack has a CloudFormation dependency on the other and neither template contains
+`Fn::ImportValue`; and the secret path, Web ACL name, every alarm name, and the webhook URL
+for the same tenant and event all differ between the two. What it cannot verify: anything
+outside CloudFormation's model, such as a human with console access or a role created by
+hand.
+
+**Deploying either one.** Neither Lambda bundle exists yet (see below), so there is nothing
+to `cdk deploy` today. Once both exist:
+
+```bash
+npx cdk deploy ClutchWebhooksLive \
+  -c receiverAssetPath=../path/to/receiver/dist -c dispatcherAssetPath=../path/to/dispatcher/dist
+
+npx cdk deploy ClutchWebhooksShadow \
+  -c receiverAssetPath=../path/to/receiver/dist -c dispatcherAssetPath=../path/to/dispatcher/dist
+```
+
+Each deploy's `HeartlandSecretArn` output names the secret to populate with that
+environment's Heartland credentials — `shadow`'s with a non-production Heartland instance
+or at minimum a distinct tenant id, never `live`'s. Nothing in this stack can do that
+population for you; it is deliberately out of band (see "Assumptions" below).
 
 ## The things most easily got wrong
 
@@ -94,12 +151,16 @@ Two consequences worth knowing:
   resource that only exists there. Checked at synthesis, because the CloudFormation error
   for this is opaque and arrives minutes into a deploy.
 
-**Webhook URLs are built from tenant ids, never accepted as text.** There is no function
-here that takes a finished webhook URL. `webhookPath(tenantId, event)` validates the
-tenant and returns `/<tenantId>/<event>`; `webhookUrl(base, …)` additionally requires the
-base to be a bare `https://host`, because a path on the base would push the tenant off
-segment 0 where core's default `fromPathSegment(0)` resolver reads it. Both reject an
-empty, uppercased, slash-bearing, or whitespace tenant id.
+**Webhook URLs are built from tenant ids and environments, never accepted as text.** There
+is no function here that takes a finished webhook URL. `webhookPath(tenantId, event,
+environment)` validates both the tenant and the environment and returns
+`/<tenantId>/<event>/<environment>`; `webhookUrl(base, …)` additionally requires the base
+to be a bare `https://host`, because a path on the base would push the tenant off segment 0
+where core's default `fromPathSegment(0)` resolver reads it. All three segments reject a
+missing, empty, uppercased, slash-bearing, or otherwise malformed value — the environment
+has no default, for the same reason the tenant id never did: a webhook registration cannot
+be pointed at the wrong environment by editing one other segment, because this one is
+always there.
 
 **One env var name, not two spellings.** `publisherEnvironment()` builds the stack's
 `environment` block and `publisherUrlsFromEnvironment()` reads it, both from the same
@@ -127,13 +188,18 @@ the signals that matter. All of them publish to one SNS topic (`AlarmTopicArn` o
 ## Usage
 
 ```ts
-new WebhookPipelineStack(app, 'ClutchWebhooks', {
+new WebhookPipelineStack(app, 'ClutchWebhooksLive', {
   env: { account, region: 'us-east-1' },
+  environment: 'live',
   tenantIds: ['bamherndon'],
   receiver: { code: lambda.Code.fromAsset(receiverDist), handler: 'receiver.handler' },
   dispatcher: { code: lambda.Code.fromAsset(dispatcherDist), handler: 'dispatcher.handler' },
 });
 ```
+
+`createApp()` does this twice — once per `ClutchEnvironment` — which is what `src/app.ts`
+actually runs. `environment` has no default on purpose; see "Two environments, one
+account" above.
 
 And in the receiver's Lambda entry point, at module scope:
 
@@ -143,23 +209,30 @@ const publisher = SqsEventPublisher.fromEnvironment();
 
 ## Assumptions about code that does not exist yet
 
-Neither Lambda bundle exists: the receiver's entry point is issue #30 and the dispatcher
-is #17. So `LambdaSource` takes the code asset and handler string as parameters and this
-package never reaches into either. What it assumes:
+The receiver's entry point is issue #30 and the dispatcher is #17 — neither exists, so
+`LambdaSource` takes the code asset and handler string as parameters and this package never
+reaches into either. (The first real *handler* does exist now —
+[`heartland-webhooks-logging-handler`](../heartland-webhooks-logging-handler/), closing
+#44 — but it is invoked by the dispatcher bundle, which this package still only references
+by asset path; nothing here imports it.) What this package assumes once both bundles exist:
 
 - A **receiver** handler behind a Function URL that reads `CLUTCH_WORK_QUEUE_URL` and
   `CLUTCH_CORE_DLQ_URL` — in practice by calling `SqsEventPublisher.fromEnvironment()` —
   and needs no other IAM permission from this stack than `sqs:SendMessage` on those two
-  queues. A tenant's Heartland credentials are its own concern; when secret loading
-  lands, the receiver's role will need a `grantRead`, and that is an additive change here.
+  queues plus `secretsmanager:GetSecretValue` on its own environment's Heartland secret
+  (`HeartlandSecretArn`, already granted). Nothing populates that secret with real
+  credentials yet, and nothing builds a `TenantConfig.getToken` from it — that is
+  additive work for whichever change wires up the real receiver.
 - A **dispatcher** handler invoked by an SQS event source with `batchSize: 1`, which
   **throws** to fail a message so the redrive policy can move it to the handler DLQ.
   Returning normally on failure would silently acknowledge it.
+- Both Lambdas read `CLUTCH_ENVIRONMENT` if they want to say which environment they are
+  running in — in a log line, say. Nothing requires it; it is set so the option exists.
 
 The URL path segments are `transaction` and `item`, mapped to the Heartland event names
-`sales_transaction_completed` and `item_created` in `HEARTLAND_EVENT_NAMES`. Registering
-the URLs with Heartland is not done here — the predecessor used a CloudFormation custom
-resource for that and it is not ported yet.
+`sales_transaction_completed` and `item_created` in `HEARTLAND_EVENT_NAMES`, followed by
+the environment segment. Registering the URLs with Heartland is not done here — the
+predecessor used a CloudFormation custom resource for that and it is not ported yet.
 
 ## Development
 
@@ -184,7 +257,10 @@ npx jest tests/webhook-queues.test.ts
 whole verification story, which is why the assertions are as specific as they are: a
 stack has no other way to be tested. `npm run synth` passes
 `-c allowPlaceholderCode=true`, which substitutes inline code that throws; a bare
-`cdk deploy` refuses rather than putting a stub in front of Heartland.
+`cdk deploy` refuses rather than putting a stub in front of Heartland. It produces **two**
+stacks, `ClutchWebhooksLive` and `ClutchWebhooksShadow`; pass a stack name
+(`npx cdk synth ClutchWebhooksLive -c allowPlaceholderCode=true`) to see one template
+without the other.
 
 Jest runs with `maxWorkers: 1`. Every suite loads `aws-cdk-lib`, which is large enough
 that parallel workers exhaust memory and fail with a bare `Killed` and no failing test.
