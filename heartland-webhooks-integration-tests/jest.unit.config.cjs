@@ -14,11 +14,12 @@ module.exports = {
   coverageDirectory: 'coverage',
   coverageReporters: ['text', 'lcov'],
   collectCoverage: true,
-  // Bounded worker pool, for the reason spelled out in core's config (#50,
-  // recorded in CLAUDE.md): jest sizes its pool by cores while the binding
-  // constraint is memory, and each worker carries its own ts-jest compiler.
+  // Fixed worker pool, matching every other package's config (#50, #52,
+  // recorded in CLAUDE.md). A fraction like `'50%'` scales with core count,
+  // not with available memory, and that mismatch is what took a 12-core/8GB
+  // machine into a system-wide OOM kill. `2` is a fixed small count instead.
   // This is the one jest config `npm run build` ever runs for this package,
-  // so it needs the same cap every other package's does.
-  maxWorkers: '50%',
+  // so it needs the same cap every other package's does — do not raise it.
+  maxWorkers: 2,
   workerIdleMemoryLimit: '512MB',
 };
