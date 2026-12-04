@@ -87,25 +87,28 @@ and the boundaries are designed for it, but nothing consumes channel events yet
 **Processing is asynchronous.** Receiving and handling are separate deployables
 with a queue between them, so a webhook is answered in milliseconds and the work
 happens after, with dead-letter queues catching what fails
-([ADR-0007](adr/0007-asynchronous-processing-with-dlqs.md)). That is a change
-from the synchronous `0.1.0` code and is not implemented yet.
+([ADR-0007](adr/0007-asynchronous-processing-with-dlqs.md)). This is
+implemented — but **nothing has run against a real Heartland instance**:
+`cdk synth` plus assertion tests are the whole verification story, neither
+Lambda entry point is wired to a real function, and the receiver's
+authoritative fetch has never actually been called.
 
 ## Module design records
 
 | Module | Design | Status |
 | --- | --- | --- |
-| [`heartland-webhooks-core`](../heartland-webhooks-core/design/) | Heartland trigger receiver, shared library, REST client | Implemented (synchronous) |
-| Dispatcher | — | Queue consumer that invokes handlers |
-| Business logic handlers | — | Next |
+| [`heartland-webhooks-core`](../heartland-webhooks-core/design/) | Heartland trigger receiver, shared library, REST client | Implemented, asynchronous. Unverified against a real Heartland instance |
+| [`heartland-webhooks-dispatcher`](../heartland-webhooks-dispatcher/design/) | Queue consumer that invokes handlers | Implemented. No handler exists yet to invoke ([#44](https://github.com/bamherndon/Clutch/issues/44)) |
+| `heartland-webhooks-infrastructure` | CDK: queue, both DLQs, throttling, alarms | Implemented. `cdk synth` only — nothing deployed ([#45](https://github.com/bamherndon/Clutch/issues/45)) |
+| Business logic handlers | — | Next — a logging handler first ([#44](https://github.com/bamherndon/Clutch/issues/44)) |
 | BrickLink connector | — | Planned |
 | eBay connector | — | Planned |
 | FB Marketplace connector | — | Planned |
-| Deployment (CDK) | — | Planned |
 
 ## Status
 
 | | |
 | --- | --- |
-| Last reviewed | 2026-10-26 |
+| Last reviewed | 2026-12-02 |
 | Predecessor | `OperationalHooks` — still the deployed system |
 | Phase | 1 of 2 (outbound replication) |

@@ -8,6 +8,7 @@
     "heartland-webhooks-core",
     "heartland-webhooks-dispatcher",
     "heartland-webhooks-infrastructure",
+    "heartland-webhooks-logging-handler",
     "heartland-webhooks-integration-tests"
   ],
   "scripts": {

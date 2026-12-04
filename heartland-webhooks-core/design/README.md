@@ -8,18 +8,20 @@ For what Clutch is as a whole — the BAM ecosystem, the other systems being
 connected, and the rules every module honors — start at the top-level
 [design record](../../design/).
 
-> **The processing shape is changing.** This package describes `0.1.0`, which
-> handles a webhook synchronously and acts on the parsed payload. Two
-> system-level decisions supersede that: a webhook becomes a *trigger* and the
-> authoritative record is read from the API
-> ([ADR-0006](../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)), and
+> **The processing shape changed.** This package used to describe `0.1.0`,
+> which handled a webhook synchronously and acted on the parsed payload. The
+> asynchronous rework (epic [#14](https://github.com/bamherndon/Clutch/issues/14))
+> implemented the two system-level decisions that superseded it: a webhook is
+> now a *trigger*, and the authoritative record is read from the API
+> ([ADR-0006](../../design/adr/0006-webhook-is-a-trigger-api-is-truth.md)); and
 > receiving is split from handling by a queue
 > ([ADR-0007](../../design/adr/0007-asynchronous-processing-with-dlqs.md)).
-> Neither is implemented yet.
-> [02 — Webhook pipeline](02-webhook-pipeline.md) describes the **target state**
-> and ends with a table mapping every stage to the gap issue that closes it.
-> Every other document describes the code as it is and flags where a decision
-> has overtaken it.
+> [02 — Webhook pipeline](02-webhook-pipeline.md) now describes the
+> **implemented** shape, including the queue message contract and the
+> dispatcher. **Nothing has run against a real Heartland instance yet** —
+> `cdk synth` and assertion tests are the whole verification story, neither
+> Lambda entry point is wired to a real function, and the authoritative fetch
+> this package depends on has never actually been called.
 
 **Scope.** This package is tenant-agnostic across Bricks & Minifigs stores, not
 across retailers: it models the Heartland standard fields plus the custom fields
@@ -57,9 +59,9 @@ module.
 | [0011](adr/0011-tenant-id-required-in-webhook-url.md) | The tenant id is a required path segment of the webhook URL |
 | [0012](adr/0012-report-shapes-belong-to-the-caller.md) | Report shapes belong to the caller, not to core |
 
-ADRs 0007–0010 are **decided but not yet implemented** — they settle the design
-question; the code changes are tracked as issues. Each one says what `0.1.0`
-does today. 0011 and 0012 describe the design as it already stands.
+ADRs 0007–0010 are now implemented, closed by the asynchronous rework (epic
+[#14](https://github.com/bamherndon/Clutch/issues/14)). 0011 and 0012 describe
+the design as it already stands and were never behind the code.
 
 The system-wide decision that this package exists at all —
 transport separated from business logic, handlers multi-tenant by construction —
@@ -74,10 +76,10 @@ jump. A change to an interface in `src/index.ts`, to the pipeline's order of
 operations, or to the tenancy model should land with the matching design edit.
 Where documentation and code disagree, the code wins and the document is a bug.
 
-**One exception, stated so it is not mistaken for drift.**
-[02 — Webhook pipeline](02-webhook-pipeline.md) describes a target the code has
-not reached, by intent: the decisions are made, and recording them is more
-useful than describing a shape we are leaving. It carries a banner, marks the
-`0.1.0` behaviour where it differs, and ends with the issues that close each
-gap. A document that describes a target must say so and must name the gap —
+**The one exception no longer applies.** [02 — Webhook pipeline](02-webhook-pipeline.md)
+used to describe a target the code had not reached yet; the asynchronous
+rework closed that gap, and the document now describes the code as it stands,
+ending with a table mapping each behaviour to where it lives rather than to an
+open issue. The rule stands for the next time a decision gets ahead of the
+code: a document that describes a target must say so and must name the gap —
 otherwise it is indistinguishable from a document that is simply wrong.

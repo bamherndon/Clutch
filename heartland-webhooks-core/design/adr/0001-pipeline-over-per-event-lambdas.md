@@ -2,6 +2,27 @@
 
 **Status:** Accepted · **Date:** 2026-10-26
 
+> **Update (2026-12-02):** the asynchronous rework (epic #14, landed in
+> [PR #43](https://github.com/bamherndon/Clutch/pull/43)) recomposed the
+> lifecycle this ADR describes. The decision stands — one shared flow, thin
+> per-event factories, the internal-seam rule — but the names and shape
+> changed along with it:
+>
+> - `createWebhookLambda` is now `createReceiver`, in
+>   `src/lambda/receiver.ts` rather than `src/lambda/pipeline.ts`. It stays
+>   unexported, same as before.
+> - `createTransactionLambda` / `createItemLambda` are now
+>   `createTransactionReceiver` / `createItemReceiver`.
+> - The generic `WebhookPipeline<TPayload, THandler>` record is gone. The
+>   receiver no longer takes a handler or a payload type at all — it fetches
+>   the authoritative record and enqueues it, and invokes nothing
+>   ([ADR-0007 at the system level](../../../design/adr/0007-asynchronous-processing-with-dlqs.md)).
+>   What varies between the two factories is now just the event type and
+>   which fetcher to call.
+>
+> See [02 — Webhook pipeline](../02-webhook-pipeline.md) for the current
+> shape.
+
 ## Context
 
 Core supports two Heartland webhooks (`sales_transaction_completed` and
