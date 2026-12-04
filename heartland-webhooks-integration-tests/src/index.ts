@@ -14,6 +14,7 @@ export * from './envelopes';
 export * from './sqs';
 export * from './cloudwatch-logs';
 export * from './fixture-capture';
+export * from './secrets';
 export * from './aws-clients';
 export * from './shadow/guard';
 export * from './shadow/stack-outputs';

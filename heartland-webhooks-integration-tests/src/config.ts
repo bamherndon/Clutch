@@ -12,8 +12,8 @@
  *   It comes from `shadow/stack-outputs.ts`, resolved fresh against the real
  *   stack on every run. That split is the whole point of the shadow guard:
  *   a typo in `CLUTCH_STACK_NAME` points this package at the wrong *stack*,
- *   but it cannot make that stack's own `Environment` output say "shadow"
- *   when it does not.
+ *   but it cannot make that stack's own `clutch:environment` tag say
+ *   "shadow" when it does not.
  */
 
 export class MissingConfigError extends Error {

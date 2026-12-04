@@ -90,47 +90,55 @@ trace:
 - The named stack does not exist → `StackNotFoundError`, naming the stack
   and the region, from the very first `DescribeStacks` call every
   integration test file makes in its `beforeAll` (`tests/integration/shadow-context.ts`).
-- The stack exists but is not shadow, or has no `Environment` output at all
-  → `ShadowGuardError` — see below. Also from that same first call, before
-  anything is purged, sent, or broken.
+- The stack exists but is tagged `live` (or anything other than `shadow`),
+  or carries no `clutch:environment` tag at all → `ShadowGuardError` — see
+  below. Also from that same first call, before anything is purged, sent,
+  or broken.
 
 ## The shadow guard
 
 **The single most important piece of this package.** Both environments live
-in **one AWS account** (decided in #45's comments). With separate accounts,
-credentials alone would keep this suite off production. Here they do not —
-so the guard is enforced in code, against something nobody can set wrong by
-typing the wrong thing into an env var.
+in **one AWS account** (#45/#51). With separate accounts, credentials alone
+would keep this suite off production. Here they do not — so the guard is
+enforced in code, against something nobody can set wrong by typing the
+wrong thing into an env var.
 
 `CLUTCH_STACK_NAME` is a *locator*, not a trust decision. It says which
 stack to look at; it never says what that stack is allowed to be. Every
-integration test resolves the named stack's outputs and requires the
-`Environment` output to read exactly `"shadow"` (`src/shadow/guard.ts`) —
-*before* purging a queue, sending a message, or (in the one deliberately
-deferred test) breaking a credential. Pointing `CLUTCH_STACK_NAME` at the
-live stack by mistake does not make the guard pass: it makes the guard read
-the live stack's own `Environment` output, see `"live"`, and refuse with a
-named error.
+integration test resolves the named stack's own CloudFormation tags and
+requires `clutch:environment` to read exactly `"shadow"`
+(`src/shadow/guard.ts`) — *before* purging a queue, sending a message, or
+(in the one deliberately deferred test) breaking a credential. Pointing
+`CLUTCH_STACK_NAME` at the live stack by mistake does not make the guard
+pass: it makes the guard read the live stack's own `clutch:environment`
+tag, see `"live"`, and refuse with a named error.
+
+A **tag**, not an output — `#51` landed the two-environment split with
+`WebhookPipelineStack` applying `Tags.of(this).add('clutch:environment',
+environment)`
+(`heartland-webhooks-infrastructure/src/stacks/webhook-pipeline-stack.ts`),
+asserted in that package's own `tests/isolation.test.ts`. There is no
+`Environment` `CfnOutput`; this package reads the real contract rather than
+inventing a parallel one.
 
 There is no code path in this package that accepts a queue URL, a log group
 name, or any other resource identifier as a hand-typed string or an
 environment variable. Every one of them is read off the stack's own outputs
-(`src/shadow/resource-names.ts`) or, where no output exists yet, off the
-stack's resources by CDK construct id (`src/shadow/lambda-discovery.ts`) —
-never hardcoded, because a hardcoded ARN that is briefly correct is the thing
-that breaks silently on the next redeploy and tempts someone into pasting a
-live one "just this once".
+(`src/shadow/resource-names.ts`) or, where no output exists, off the stack's
+resources by CDK construct id (`src/shadow/lambda-discovery.ts`) — never
+hardcoded, because a hardcoded ARN that is briefly correct is the thing that
+breaks silently on the next redeploy and tempts someone into pasting a live
+one "just this once". This matters in particular for the three queues: #51
+made their physical names **CDK-generated**, specifically so nothing outside
+the stack's own outputs could construct one.
 
-### `Environment` does not exist yet
+### The default stack names, per #51
 
-**#45 (the two-environment infrastructure) has not landed `Environment` as a
-stack output.** This package depends on it and cannot add it itself — #45 is
-in flight in a parallel worktree, and infra is explicitly out of scope here.
-Until it exists, every integration test's `beforeAll` fails immediately with
-a `MissingStackOutputError` naming `"Environment"` and listing what outputs
-the stack does have, which is the designed, honest failure mode for "this
-package's one hard dependency is not there yet" — not a reason to loosen the
-guard.
+`CLUTCH_STACK_NAME=ClutchWebhooksShadow` is the default a plain `createApp()`
+produces (`ClutchWebhooksLive` for the other one), overridable at deploy time
+via `-c shadowStackName=`/`-c liveStackName=`. If a deployment used an
+override, point `CLUTCH_STACK_NAME` at whatever that override was — the
+guard does not care what the stack is *named*, only what it is *tagged*.
 
 ## What each test needs deployed, and what is deferred
 
@@ -154,17 +162,42 @@ sibling issues:
    the test matches on a marker string so it survives whatever wrapping the
    real `QuarantineSink` ends up using.
 5. **Core DLQ on a fetch failure** (`core-dlq.test.ts`) — **deferred**,
-   `it.skip`. Needs #45 to expose the shadow tenant's Heartland credential
-   storage as a stack output before this package can safely break and
-   restore it. See the file for exactly what unblocks it.
+   `it.skip`, but less far than it was: #51 added `HeartlandSecretArn` as a
+   stack output, so the break/restore mechanism (`src/secrets.ts`,
+   `withBrokenSecret`) is built and unit-tested against a fake client. What
+   still blocks running it for real is #30 — the real receiver entry point
+   does not exist yet, so there is no code that reads this secret or parks
+   a trigger when it fails. See the file for exactly what unblocks it.
 6. **Idempotency** (`idempotency.test.ts`) — needs the dispatcher and *some*
    handler registered for `item_created` (the logging handler, per #44's
    decision that it is permanent and shared by both environments).
 7. **Edge: Function URL unreachable, CloudFront works**
    (`edge-url.test.ts`) — needs the receiver and the CloudFront/WAF edge.
 
-None of this is blocked on code in this package — only on deployment, and on
-`Environment` landing on the stack outputs.
+None of this is blocked on code in this package — only on deployment, and
+(for test 5) on #30.
+
+## Stack outputs this package depends on
+
+All read through `src/shadow/resource-names.ts`, never hardcoded:
+
+| Output | Used by |
+|---|---|
+| `WorkQueueUrl` | poison-message, idempotency |
+| `CoreDeadLetterQueueUrl` | rejected-trigger, unparseable-trigger, core-dlq (deferred) |
+| `HandlerDeadLetterQueueUrl` | poison-message |
+| `WebhookUrl<Tenant><Event>` | happy-path, rejected-trigger, unparseable-trigger, edge-url, core-dlq (deferred) |
+| `HeartlandSecretArn` | core-dlq (deferred) |
+
+Plus the `clutch:environment` **stack tag** (not an output — see "The shadow
+guard" above), and two things with no output at all, discovered by walking
+the stack's resources instead (`src/shadow/lambda-discovery.ts`): the
+dispatcher's CloudWatch log group (via its Lambda function name) and the
+receiver's raw Function URL (via `GetFunctionUrlConfig`).
+
+Nothing this package needs is missing from the stack as of #51. `#30`'s
+receiver entry point not existing yet is a *code* gap, not a stack-output
+gap — see test 5 above.
 
 ## The fixture-capture payoff
 

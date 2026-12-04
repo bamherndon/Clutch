@@ -33,6 +33,22 @@ export function handlerDeadLetterQueueUrl(outputs: StackOutputs): string {
 }
 
 /**
+ * The shadow tenant's reserved Heartland secret (#51's
+ * `heartlandSecretPath`/`HeartlandSecretArn`). Nothing populates or reads it
+ * yet — the real receiver entry point (#30) is what will — so this is only
+ * useful today as the lever test 5 (core DLQ via a bad credential) needs;
+ * see `tests/integration/core-dlq.test.ts` for why that test is still
+ * deferred even with this output available.
+ */
+export function heartlandSecretArn(outputs: StackOutputs): string {
+  return requireOutput(
+    outputs,
+    'HeartlandSecretArn',
+    "the shadow tenant's reserved Heartland credential secret"
+  );
+}
+
+/**
  * The registered (CloudFront-fronted, when the edge is enabled) webhook URL
  * for one tenant/event pair.
  *

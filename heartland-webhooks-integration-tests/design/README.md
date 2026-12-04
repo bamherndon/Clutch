@@ -5,10 +5,10 @@ What this module owns, and what it deliberately does not.
 ## What it owns
 
 - **The shadow guard.** Resolving which CloudFormation stack is under test
-  and refusing to proceed unless that stack's own `Environment` output says
-  `"shadow"` — see `src/shadow/guard.ts` and the README's "The shadow guard"
-  section. This is the one invariant in this package that is not allowed to
-  have an escape hatch, a flag, or a "just this once" override.
+  and refusing to proceed unless that stack's own `clutch:environment` tag
+  says `"shadow"` — see `src/shadow/guard.ts` and the README's "The shadow
+  guard" section. This is the one invariant in this package that is not
+  allowed to have an escape hatch, a flag, or a "just this once" override.
 - **Reading real AWS state as test input and test assertion.** Stack
   outputs, stack resources (for the two things that are not outputs yet —
   the dispatcher's log group and the receiver's raw Function URL), queue
@@ -43,10 +43,11 @@ What this module owns, and what it deliberately does not.
   loudly, immediately, if it does not. `cdk deploy` remains a human decision
   made somewhere else, same as every other package in this repo.
 - **Deciding what "shadow" means.** That both environments live in one AWS
-  account, how isolation is enforced, and where the `Environment` output
-  comes from are #45's decisions, recorded in #45's own comments and (once
-  it lands) `heartland-webhooks-infrastructure/design/`. This package only
-  reads the output #45 is expected to produce and refuses to run without it.
+  account, how isolation is enforced, and that `clutch:environment` is a
+  stack tag rather than an output are #45/#51's decisions, recorded in
+  #45's comments and in `heartland-webhooks-infrastructure/design/`
+  (`adr/0001-two-environments-one-account.md`). This package only reads
+  what that package produces and refuses to run without it.
 - **Guaranteeing the shadow environment is empty or idle.** Tests purge
   queues on a best-effort basis before asserting absence and tolerate the
   purge failing (SQS allows one purge per queue per 60 seconds). A shadow
@@ -62,14 +63,18 @@ What this module owns, and what it deliberately does not.
 
 ## Decisions worth knowing about
 
-**The shadow guard reads stack outputs, never an environment variable
-someone could set.** The only environment variable in this package that
-names a deployment target is `CLUTCH_STACK_NAME`, and it is a locator, not
-an assertion — see the README. Every other config value this package reads
+**The shadow guard reads a stack tag, never an environment variable someone
+could set.** The only environment variable in this package that names a
+deployment target is `CLUTCH_STACK_NAME`, and it is a locator, not an
+assertion — see the README. Every other config value this package reads
 from the environment is Heartland-side test fixture data
 (`SHADOW_TENANT_ID`, a known record id, a Heartland token), which nothing
 in AWS could tell us and which carries no risk of silently repointing a
-test at production.
+test at production. A tag rather than a `CfnOutput` because that is what
+`heartland-webhooks-infrastructure` actually produces
+(`Tags.of(stack).add('clutch:environment', …)`, asserted in that package's
+own `tests/isolation.test.ts`); this package reads the real contract
+instead of inventing a parallel one it would have had to ask infra to add.
 
 **Resource identity is reconstructed, not cached.** `webhookUrl()` rebuilds
 the exact output key `WebhookPipeline.addOutputs` produces
@@ -87,8 +92,11 @@ code than reading an output would be, and it is still "ask the stack", never
 a value typed in by hand — the distinction the whole package exists to
 protect.
 
-**One test is deferred for a reason that is itself informative.** Test 5
-(core DLQ via a bad credential) cannot be implemented honestly until #45
-names where the shadow tenant's credential lives. That is not a gap in this
-package's design — it is this package correctly refusing to guess at
-infrastructure another issue is still deciding.
+**One test is deferred for a reason that moved, but did not disappear.**
+Test 5 (core DLQ via a bad credential) was blocked on #45 naming where the
+shadow tenant's credential lives; #51 did that (`HeartlandSecretArn`), so
+the break/restore mechanism (`src/secrets.ts`) is built and unit-tested
+now. What is left is #30 — no deployed code reads that secret yet, so
+breaking it has nothing to prove against. That is not a gap in this
+package's design — it is this package correctly refusing to assert against
+a code path that does not exist.

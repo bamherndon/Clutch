@@ -8,18 +8,31 @@ import {
 /** A stack's `Outputs`, flattened to the one shape every caller wants. */
 export type StackOutputs = Record<string, string>;
 
+/** A stack's own CloudFormation tags, flattened the same way. */
+export type StackTags = Record<string, string>;
+
+export interface DescribedStack {
+  outputs: StackOutputs;
+  tags: StackTags;
+}
+
 /**
- * Read every output off a deployed stack.
+ * Read a deployed stack's outputs *and* its own CloudFormation tags, in one
+ * `DescribeStacks` call.
  *
  * This is the one AWS call that matters most in this package: everything
  * else — which queue, which log group, whether we are even allowed to be
  * here — is derived from what this returns, never from a value a human typed
- * into an env var or a test file.
+ * into an env var or a test file. The tags matter as much as the outputs:
+ * `WebhookPipelineStack` applies `Tags.of(this).add('clutch:environment', …)`
+ * (heartland-webhooks-infrastructure/src/stacks/webhook-pipeline-stack.ts),
+ * which is a stack-level CloudFormation tag, not an output — #45/#51 never
+ * added an `Environment` output, so the shadow guard reads this instead.
  */
-export async function fetchStackOutputs(
+export async function describeStack(
   name: string,
   client: CloudFormationClient = new CloudFormationClient({})
-): Promise<StackOutputs> {
+): Promise<DescribedStack> {
   const response = await client.send(
     new DescribeStacksCommand({ StackName: name })
   );
@@ -35,7 +48,26 @@ export async function fetchStackOutputs(
       outputs[output.OutputKey] = output.OutputValue;
     }
   }
-  return outputs;
+
+  const tags: StackTags = {};
+  for (const tag of stacks[0].Tags ?? []) {
+    if (tag.Key && tag.Value !== undefined) {
+      tags[tag.Key] = tag.Value;
+    }
+  }
+
+  return { outputs, tags };
+}
+
+/**
+ * Just the outputs, for the (common) case a caller does not also need tags.
+ * Thin wrapper over {@link describeStack} — still one API call either way.
+ */
+export async function fetchStackOutputs(
+  name: string,
+  client: CloudFormationClient = new CloudFormationClient({})
+): Promise<StackOutputs> {
+  return (await describeStack(name, client)).outputs;
 }
 
 /**

@@ -1,40 +1,75 @@
+import { secretsManagerClient, sqsClient } from '../../src/aws-clients';
+import { shadowTransactionFixture } from '../../src/config';
+import { pollUntil } from '../../src/polling';
+import {
+  coreDeadLetterQueueUrl,
+  heartlandSecretArn,
+  webhookUrl,
+} from '../../src/shadow/resource-names';
+import { withBrokenSecret } from '../../src/secrets';
+import { findMessage, tryPurgeQueue } from '../../src/sqs';
+import { postTrigger } from '../../src/trigger';
+import { connectToShadow } from './shadow-context';
+
 /**
- * Test 5 of 7, deferred.
+ * Test 5 of 7, deferred — but less far than it was.
  *
  * "Core DLQ holds a replayable trigger when the fetch fails." The task
  * names a deliberately bad shadow credential as the cheapest lever for
- * provoking this honestly — a real trigger whose Heartland fetch fails for
- * a reason that is *our* fault, not a 404.
+ * provoking this honestly, and the mechanism for doing that safely —
+ * `withBrokenSecret` (`src/secrets.ts`) — is built and unit-tested: it
+ * reads the current secret value, overwrites it, runs the test body, and
+ * restores the original value in a `finally` even if the body throws.
  *
- * Why this is not implemented yet, rather than merely slow to implement:
+ * What unblocked half of this: #51 added `HeartlandSecretArn` as a stack
+ * output (`heartlandSecretPath`/`WebhookPipeline.heartlandSecret` in
+ * heartland-webhooks-infrastructure), reserving `clutch/<environment>/heartland`
+ * per environment. That used to be this test's blocker — there was no way
+ * to discover which secret to break.
  *
- * 1. **No known secret to break.** #45 (shadow environment) is still in
- *    flight and has not settled where the shadow tenant's Heartland token
- *    lives — a Secrets Manager secret, SSM parameter, or something else —
- *    or exposed its name/ARN as a stack output. Breaking "a deliberately
- *    bad shadow credential" requires knowing what to mutate.
- * 2. **It has to be restored even if the test crashes.** A credential left
- *    broken by a failed test run breaks every other integration test and,
- *    worse, the real shadow deployment, until a human notices. That needs a
- *    `try/finally` around a real secret mutation, which is worth writing
- *    once the target exists rather than against a guess.
+ * What still blocks it: **#30, the real receiver entry point, does not
+ * exist yet.** `heartland-webhooks-infrastructure/src/app.ts` is explicit
+ * that both Lambdas run placeholder code today
+ * (`-c allowPlaceholderCode=true`) that throws unconditionally, regardless
+ * of any credential. Breaking the secret and POSTing a trigger right now
+ * would exercise a Lambda invocation error, not the receiver's own
+ * `park(...)` path (`heartland-webhooks-core/src/lambda/receiver.ts`) that
+ * is supposed to write a `ParkedTrigger` to the core DLQ when
+ * `TenantConfig.getToken` or the authoritative fetch fails. There is
+ * nothing to assert against yet.
  *
- * What unblocks this: #45 adding a stack output naming the shadow tenant's
- * credential storage (e.g. `ShadowHeartlandSecretArn`). Once that exists,
- * this test:
- *   1. reads and saves the current secret value,
- *   2. overwrites it with garbage,
- *   3. POSTs a trigger for a real record id,
- *   4. polls the core DLQ for a `ParkedTrigger` naming that record,
- *   5. restores the original value in a `finally`, unconditionally.
- *
- * The plumbing this needs already exists in this package — `pollUntil` for
- * step 4, `findMessage` against `coreDeadLetterQueueUrl` — so landing the
- * secret discovery is the only remaining piece.
+ * Once #30 lands and actually loads a token from this secret, flipping
+ * `it.skip` to `it` below is the only change this test needs.
  */
 describe('core DLQ holds a replayable trigger when the fetch fails', () => {
-  it.skip('deferred: needs #45 to expose the shadow Heartland credential as a stack output', () => {
-    // Intentionally empty. See the file comment for exactly what unblocks
-    // this and what it will do once it is written.
+  it.skip('deferred: needs #30 (the real receiver) to read the secret this test breaks', async () => {
+    const shadow = await connectToShadow();
+    const fixture = shadowTransactionFixture();
+    const secretArn = heartlandSecretArn(shadow.outputs);
+    const queueUrl = coreDeadLetterQueueUrl(shadow.outputs);
+    const sqs = sqsClient();
+    const secrets = secretsManagerClient();
+
+    await tryPurgeQueue(queueUrl, sqs);
+
+    await withBrokenSecret(secretArn, secrets, async () => {
+      const url = webhookUrl(shadow.outputs, fixture.tenantId, 'transaction');
+      const response = await postTrigger(url, fixture.recordId);
+      expect(response.body.status).toBe('error');
+
+      await pollUntil(
+        () =>
+          findMessage(
+            queueUrl,
+            (body) => body.includes(String(fixture.recordId)),
+            sqs
+          ),
+        {
+          description: `a core DLQ entry for recordId ${fixture.recordId} after a broken credential`,
+          timeoutMs: 60_000,
+          intervalMs: 3_000,
+        }
+      );
+    });
   });
 });
