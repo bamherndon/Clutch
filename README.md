@@ -115,6 +115,12 @@ CI runs `npm ci && npm run build` on Node 20 for every pull request and every pu
 `main` ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)); that is the command
 `npm run ci:queued` mirrors locally, under the lock, and it is the real gate.
 
+A second, separate CI job, `Design interfaces`, runs on pull requests only and checks every
+package's `src/index.ts` exports against its design record's interface section in both
+directions — see [CLAUDE.md](CLAUDE.md#design-interface-sections) for the marker, the
+authoring convention, and which packages are enforced versus still warning. It needs no
+install or build and runs `node scripts/check-design-interfaces.js` directly.
+
 ## Status
 
 The async rework ([ADR-0006](./design/adr/0006-webhook-is-a-trigger-api-is-truth.md),

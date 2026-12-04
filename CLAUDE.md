@@ -20,6 +20,52 @@ superseded by a later ADR, or amended in place with a dated update note (see
 `heartland-webhooks-core/design/adr/0007-outbound-http-timeouts-and-retries.md` for an
 example of each).
 
+### Design interface sections
+
+Part of making a package's design record something a reviewer can approve *instead of*
+reading the code (issue #56): each package's design folder carries an **interface
+section** listing every symbol its `src/index.ts` exports, and CI checks the two against
+each other in both directions — a new export nobody documented, and a documented symbol
+that no longer exists. The second direction is the one that matters most, because it is
+how a design record silently turns into fiction.
+
+- **The marker is an HTML comment fence**, not a heading: `<!-- interfaces:start -->` /
+  `<!-- interfaces:end -->`. A heading is easy to rename or re-level by accident during an
+  edit; the fence is exact text the check can find without grepping a whole document.
+  It can live in any file under `<pkg>/design/` — most naturally `design/README.md` — the
+  check scans every markdown file in that folder and fails loudly if more than one carries
+  the fence.
+- **Inside the fence, list each exported symbol as a markdown bullet whose first
+  inline-code span is the symbol's name**, e.g.:
+
+  ```markdown
+  <!-- interfaces:start -->
+  ## Interface
+
+  - `Foo` — one line on what it is.
+  - `Bar` — one line on what it is.
+  <!-- interfaces:end -->
+  ```
+
+  The check only reads the backtick span that leads a bullet line, so prose elsewhere in
+  the section can mention other `identifiers` in backticks without being misread as a
+  documented export.
+- **Warn, don't fail, for a package with no section yet.** No package has one as of this
+  writing; `scripts/check-design-interfaces.js` warns rather than fails when a package's
+  `design/` has no fence, so the switch from warn to fail happens deliberately, per
+  package, as that package's own interface-section task lands. Today every checked package
+  (`heartland-webhooks-core`, `heartland-webhooks-dispatcher`,
+  `heartland-webhooks-logging-handler`) warns; none fail yet.
+- **`heartland-webhooks-infrastructure` and `heartland-webhooks-integration-tests` are
+  opted out entirely** — their exports are not a consumer-facing contract in the same
+  sense (nothing in this repo imports infrastructure's entrypoint; integration-tests is a
+  test harness, not a library, and its `index.ts` is `export *` wildcards rather than the
+  flat re-export list the check parses). The opt-out is one list, commented with why, in
+  `scripts/check-design-interfaces.js` — not a scattered conditional.
+- Runs as its own `Design interfaces` CI job (`.github/workflows/ci.yml`), separate from
+  `Build and test`, on pull requests only. It is diff-free — no install, no build, no
+  `node_modules` — so it runs in seconds.
+
 ## Prerequisites
 
 - Node.js v20
@@ -149,6 +195,10 @@ machine to itself, which is exactly the condition the lock exists to approximate
 before pushing. It is optional, not a required ritual — CI is the actual gate. Note CI uses
 `npm ci`, which fails if `package-lock.json` is out of sync with a `package.json`; commit
 the lockfile alongside any dependency change.
+
+A separate `Design interfaces` job runs `node scripts/check-design-interfaces.js` on pull
+requests only — see "Design interface sections" above for what it checks and why it is its
+own job rather than a step in `build`.
 
 ## Packages
 

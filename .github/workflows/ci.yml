@@ -45,3 +45,26 @@ jobs:
       # package's own build is lint + test + tsc.
       - name: Build, lint, and test
         run: npm run build
+
+  design-interfaces:
+    name: Design interfaces
+    runs-on: ubuntu-latest
+    # Diff-and-grep over five files and five documents — no install, no
+    # build, no node_modules. A separate job from "Build and test" so a
+    # docs failure reads as a docs failure at a glance, not a test failure,
+    # and because it needs none of that job's setup to run in seconds.
+    # Pull requests only: a push to main is already merged, and failing
+    # there helps nobody (see the `on:` block above for the same reasoning
+    # applied to the build job).
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 2
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check design interface sections against src/index.ts
+        run: node scripts/check-design-interfaces.js
