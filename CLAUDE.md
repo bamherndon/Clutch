@@ -35,21 +35,37 @@ how a design record silently turns into fiction.
   It can live in any file under `<pkg>/design/` — most naturally `design/README.md` — the
   check scans every markdown file in that folder and fails loudly if more than one carries
   the fence.
-- **Inside the fence, list each exported symbol as a markdown bullet whose first
-  inline-code span is the symbol's name**, e.g.:
+- **Inside the fence, document each exported symbol with its real TypeScript
+  declaration, in a fenced ` ```ts ` block.** This is the preferred form — a reviewer
+  approving the record *instead of* reading the code needs the signature, not just the
+  name, which is the whole reason the section exists:
 
-  ```markdown
+  ````markdown
   <!-- interfaces:start -->
   ## Interface
 
-  - `Foo` — one line on what it is.
-  - `Bar` — one line on what it is.
-  <!-- interfaces:end -->
+  ```ts
+  interface Foo { x: number }
+  function bar(x: Foo): string;
   ```
+  <!-- interfaces:end -->
+  ````
 
-  The check only reads the backtick span that leads a bullet line, so prose elsewhere in
-  the section can mention other `identifiers` in backticks without being misread as a
-  documented export.
+  The check anchors on the declaration keyword (`interface` / `type` / `class` /
+  `function` / `const` / `enum`, optionally preceded by `export`) at the start of a line,
+  so only the name being declared counts — not a type a signature merely mentions. In
+  `class LoggingTransactionHandler implements TransactionHandler`, only
+  `LoggingTransactionHandler` is extracted: `TransactionHandler` is core's export, not
+  this package's, and counting it would make the check pass on a symbol the package does
+  not export. Likewise `function f(x: X): Y` documents `f`, not `X` or `Y`. A declaration
+  sitting outside a ` ```ts ` fence (plain text, or a fence in another language) does not
+  count.
+  - **The markdown-bullet form is still accepted as shorthand**: a bullet whose first
+    inline-code span is the symbol's name, e.g. `- \`Foo\` — one line on what it is.` The
+    check only reads the backtick span that leads a bullet line, so prose elsewhere in the
+    section can mention other `identifiers` in backticks without being misread as a
+    documented export. Prefer the signature form above when there is a real declaration to
+    show; the bullet form is for cases that don't have one.
 - **Warn, don't fail, for a package with no section yet.** No package has one as of this
   writing; `scripts/check-design-interfaces.js` warns rather than fails when a package's
   `design/` has no fence, so the switch from warn to fail happens deliberately, per
