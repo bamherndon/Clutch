@@ -5,6 +5,10 @@ the Heartland REST client, and the queue contract the dispatcher reads. **No bus
 lives here** — that is a `TransactionHandler` or `ItemHandler`, and it runs in
 [`heartland-webhooks-dispatcher`](../heartland-webhooks-dispatcher), off the queue.
 
+**[Design review: structure, public interface, and flow](design/00-design-review.md)**
+— the public interface, class diagram, and receiver sequence diagram that a reviewer can
+read instead of the code.
+
 ## What the receiver does
 
 A webhook is a **trigger, not data**. The body is unauthenticated, so the receiver reads

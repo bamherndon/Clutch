@@ -34,6 +34,7 @@ module.
 
 | Document | What it answers |
 | --- | --- |
+| [00 — Design review](00-design-review.md) | The review surface for this package: public interface, class diagram, and the receiver's sequence diagram |
 | [01 — Multi-tenancy](01-multi-tenancy.md) | How one deployment serves several Heartland instances |
 | [02 — Webhook pipeline](02-webhook-pipeline.md) | The target lifecycle: receiver, queue message, dispatcher — and the gaps to it |
 | [03 — Heartland client](03-heartland-client.md) | The REST surface and the HTTP layer underneath it |
