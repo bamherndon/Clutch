@@ -1,5 +1,9 @@
 # heartland-webhooks-infrastructure
 
+**[Design review: structure, public interface, and flow](design/00-design-review.md)**
+— the public interface, class diagram, and synthesis-time sequence diagram that a
+reviewer can read instead of the code.
+
 The deployment side of the Clutch webhook pipeline: the work queue, both dead-letter
 queues, the receiver's throttling, the alarms, the SQS-backed `EventPublisher`, and
 webhook URL construction — deployed as **two fully isolated environments, `live` and

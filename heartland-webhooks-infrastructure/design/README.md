@@ -9,6 +9,12 @@ receiver, queue, both DLQs, dispatcher — see
 [heartland-webhooks-core/design/02-webhook-pipeline.md](../../heartland-webhooks-core/design/02-webhook-pipeline.md);
 this package implements that shape, it does not re-describe it.
 
+## Contents
+
+| Document | What it answers |
+| --- | --- |
+| [00 — Design review](00-design-review.md) | The review surface for this package: public interface, class diagram, and the synthesis-time sequence diagram |
+
 ## Decisions
 
 | # | Decision |
