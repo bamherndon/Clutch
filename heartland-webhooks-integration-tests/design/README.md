@@ -1,6 +1,11 @@
 # heartland-webhooks-integration-tests — design record
 
-What this module owns, and what it deliberately does not.
+**[00 — Design review: structure, public interface, and flow](00-design-review.md)**
+is the primary record here — the public interface, class diagram, and the
+shadow-guard sequence diagram a reviewer can read instead of the code. This
+file is the rest of what is worth knowing: what this module owns, what it
+deliberately does not, and the handful of decisions that do not fit a class
+diagram.
 
 ## What it owns
 
