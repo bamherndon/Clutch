@@ -1,5 +1,9 @@
 # heartland-webhooks-integration-tests
 
+**[Design review: structure, public interface, and flow](design/00-design-review.md)**
+— the public interface, class diagram, and shadow-guard sequence diagram that a
+reviewer can read instead of the code.
+
 Tests that run against the **deployed shadow environment** (#45) instead of a
 mock. Every other package in this repo is thoroughly unit-tested, and every
 one of those tests stubs the thing most likely to be wrong — this is the
