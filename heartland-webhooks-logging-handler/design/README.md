@@ -1,5 +1,10 @@
 # heartland-webhooks-logging-handler — design record
 
+**[00 — Design review](00-design-review.md)** is the review surface for this package:
+public interface, class diagram, and sequence diagram. The rest of this document is
+design decisions — what this module owns, and what it deliberately does not — rather
+than its structure.
+
 What this module owns, and what it deliberately does not. Business logic generally
 ("handlers own meaning") is documented once, at the top level:
 [02 — Modules](../../design/02-modules.md).
