@@ -20,6 +20,52 @@ superseded by a later ADR, or amended in place with a dated update note (see
 `heartland-webhooks-core/design/adr/0007-outbound-http-timeouts-and-retries.md` for an
 example of each).
 
+### Design interface sections
+
+Part of making a package's design record something a reviewer can approve *instead of*
+reading the code (issue #56): each package's design folder carries an **interface
+section** listing every symbol its `src/index.ts` exports, and CI checks the two against
+each other in both directions — a new export nobody documented, and a documented symbol
+that no longer exists. The second direction is the one that matters most, because it is
+how a design record silently turns into fiction.
+
+- **The marker is an HTML comment fence**, not a heading: `<!-- interfaces:start -->` /
+  `<!-- interfaces:end -->`. A heading is easy to rename or re-level by accident during an
+  edit; the fence is exact text the check can find without grepping a whole document.
+  It can live in any file under `<pkg>/design/` — most naturally `design/README.md` — the
+  check scans every markdown file in that folder and fails loudly if more than one carries
+  the fence.
+- **Inside the fence, list each exported symbol as a markdown bullet whose first
+  inline-code span is the symbol's name**, e.g.:
+
+  ```markdown
+  <!-- interfaces:start -->
+  ## Interface
+
+  - `Foo` — one line on what it is.
+  - `Bar` — one line on what it is.
+  <!-- interfaces:end -->
+  ```
+
+  The check only reads the backtick span that leads a bullet line, so prose elsewhere in
+  the section can mention other `identifiers` in backticks without being misread as a
+  documented export.
+- **Warn, don't fail, for a package with no section yet.** No package has one as of this
+  writing; `scripts/check-design-interfaces.js` warns rather than fails when a package's
+  `design/` has no fence, so the switch from warn to fail happens deliberately, per
+  package, as that package's own interface-section task lands. Today every checked package
+  (`heartland-webhooks-core`, `heartland-webhooks-dispatcher`,
+  `heartland-webhooks-logging-handler`) warns; none fail yet.
+- **`heartland-webhooks-infrastructure` and `heartland-webhooks-integration-tests` are
+  opted out entirely** — their exports are not a consumer-facing contract in the same
+  sense (nothing in this repo imports infrastructure's entrypoint; integration-tests is a
+  test harness, not a library, and its `index.ts` is `export *` wildcards rather than the
+  flat re-export list the check parses). The opt-out is one list, commented with why, in
+  `scripts/check-design-interfaces.js` — not a scattered conditional.
+- Runs as its own `Design interfaces` CI job (`.github/workflows/ci.yml`), separate from
+  `Build and test`, on pull requests only. It is diff-free — no install, no build, no
+  `node_modules` — so it runs in seconds.
+
 ## Prerequisites
 
 - Node.js v20
@@ -150,6 +196,10 @@ before pushing. It is optional, not a required ritual — CI is the actual gate.
 `npm ci`, which fails if `package-lock.json` is out of sync with a `package.json`; commit
 the lockfile alongside any dependency change.
 
+A separate `Design interfaces` job runs `node scripts/check-design-interfaces.js` on pull
+requests only — see "Design interface sections" above for what it checks and why it is its
+own job rather than a step in `build`.
+
 ## Packages
 
 - `heartland-webhooks-core` — the transport. Tenant-agnostic, zero runtime dependencies.
@@ -197,6 +247,42 @@ When a change genuinely spans packages:
    two tasks both edit is a conflict scheduled for later.
 3. **Keep cross-package coupling to one adapter module**, so when the other side changes it
    is one file to fix rather than a scattered search.
+
+### The top-level design record is the one shared file everyone may edit
+
+A package-scoped task **may and should update the top-level `design/` record** when its
+change alters a cross-module dependency, a cross-module interaction, or what is current
+versus target. It is the exception to rule 2 above.
+
+The constraint being protected is context size, and the top-level record is small: the
+module graph, the cross-boundary flows, the status table. Reading it costs little and is
+usually necessary to know where a package sits. What must **not** happen is a task reading
+or editing *another package's* `design/` — those are the detailed records, they are where
+the bulk is, and loading several of them is the cost this rule exists to avoid.
+
+So: your own package's `design/` plus the top-level record, never a sibling's. If a
+sibling's record is wrong, say so in the pull request instead of fixing it.
+
+Without this exception the top-level record would go stale by construction — every task
+would be forbidden from touching the only document describing how the packages fit
+together.
+
+### Whoever splits the work owns the interface question
+
+Interface changes are the one thing a package-scoped task cannot discover on its own: a
+task looking at one package cannot see that its consumer needs a new export, and adding a
+line to `src/index.ts` does not feel like a design change to the person doing it.
+
+So when work is divided, the split itself must settle this and say it out loud in the task:
+
+- **Which package owns the interface**, and whether this task is allowed to change it.
+- **What exactly changes** — the symbol, the signature, the direction of the dependency.
+- **Who consumes it**, so the task knows whether landing it alone breaks a sibling.
+- If the contract is new, **land it as its own task first** (rule 1) rather than having two
+  tasks invent it in parallel.
+
+A task handed out without that stated will either stop and ask, or guess — and guessing is
+how two packages end up with near-identical types that drift apart.
 
 ## Architecture
 
