@@ -682,12 +682,12 @@ sequenceDiagram
     else tenant known
         R->>R: parseTrigger(body) — the record id only
         alt id missing or not a usable integer
-            note right of R: NOT parked — with no id there is<br/>nothing to re-fetch; the envelope log<br/>above is the forensic record
+            note right of R: NOT parked — with no id there is<br/>nothing to re-fetch. The envelope log<br/>above is the forensic record
             R-->>HL: 200 { status: "error", reason: "unparseable" }
         else id parsed
             R->>REG: context(tenantId)
             alt context build fails (e.g. getToken rejects)
-                note right of R: PARKED — a real trigger we could not<br/>process; dropping it would lose every<br/>event for this tenant until fixed
+                note right of R: PARKED — a real trigger we could not<br/>process. Dropping it would lose every<br/>event for this tenant until fixed
                 R->>EP: park(trigger)
                 EP->>DLQ: write
                 R-->>HL: 200 { status: "error", parked: true }
@@ -703,7 +703,7 @@ sequenceDiagram
                 else read failed after retries
                     HC-->>RF: error (5xx / timeout / connection error)
                     RF-->>R: { status: "failed", error }
-                    note right of R: PARKED — the fetch is the validation;<br/>a failure here is ours, not the trigger's
+                    note right of R: PARKED — the fetch is the validation, so a<br/>failure here is ours, not the trigger's
                     R->>EP: park(trigger)
                     EP->>DLQ: write
                     R-->>HL: 200 { status: "error", parked: true }
@@ -714,7 +714,7 @@ sequenceDiagram
                     R->>EP: publish(message)
                     alt publish fails
                         EP--xR: throws
-                        note right of R: PARKED — fetched successfully but<br/>could not hand off; same remedy as a<br/>failed fetch
+                        note right of R: PARKED — fetched successfully but<br/>could not hand off. Same remedy as a<br/>failed fetch
                         R->>EP: park(trigger)
                         EP->>DLQ: write
                         R-->>HL: 200 { status: "error", parked: true }
