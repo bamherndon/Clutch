@@ -34,13 +34,13 @@ module.
 
 | Document | What it answers |
 | --- | --- |
+| [00 — Design review](00-design-review.md) | The review surface for this package: public interface, class diagram, and the receiver's sequence diagram |
 | [01 — Multi-tenancy](01-multi-tenancy.md) | How one deployment serves several Heartland instances |
 | [02 — Webhook pipeline](02-webhook-pipeline.md) | The target lifecycle: receiver, queue message, dispatcher — and the gaps to it |
 | [03 — Heartland client](03-heartland-client.md) | The REST surface and the HTTP layer underneath it |
 | [04 — Conventions](04-conventions.md) | Errors, logging, parsing, testing, naming |
 | [05 — Extending core](05-extending.md) | Writing a handler, adding an event type, adding an endpoint |
 | [06 — Open questions](06-open-questions.md) | None at the package level — and where the ones that touch it live |
-| [07 — Structure, public interface, and the receiver flow](07-structure-interface-and-flow.md) | The class diagram, the `src/index.ts` contract, and the receiver's sequence diagram — the review surface for this package |
 | [ADRs](adr/) | One decision per file, with the alternatives that lost |
 
 ## Decisions

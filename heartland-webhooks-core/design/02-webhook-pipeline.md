@@ -28,7 +28,7 @@ flowchart LR
 Runs inside the webhook request. Its whole job is to turn an untrusted trigger
 into a validated record on a queue, fast. The flowchart below is the
 cross-deployable picture — receiver and dispatcher, the queue, both DLQs.
-[07 — Structure](07-structure-interface-and-flow.md#c-sequence-diagram--the-receivers-main-flow)
+[00 — Design review](00-design-review.md#e-sequence-diagram--the-receivers-main-flow)
 goes one level deeper on the receiver half alone: the same decision tree,
 with the real collaborating types (`TenantRegistry`, `RecordFetcher`,
 `EventPublisher`, …) standing in for the boxes below, including the three
