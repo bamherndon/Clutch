@@ -160,18 +160,51 @@ function findInterfaceSection(pkg) {
   }
 
   const body = text.slice(startIdx + INTERFACE_START.length, endIdx);
-  // The authoring convention (documented in CLAUDE.md): each exported
-  // symbol is a markdown bullet whose first inline-code span is the symbol
-  // name, e.g. `- \`Foo\` — what it is`. Requiring the backtick span to lead
-  // a bullet — rather than matching any backtick-quoted word in the
-  // section's prose — keeps a sentence that happens to mention another
-  // `Identifier` from being misread as a documented export.
-  const bulletPattern = /^\s*[-*]\s*`([A-Za-z_$][A-Za-z0-9_$]*)`/gm;
+  return { file: path.relative(REPO_ROOT, file), symbols: extractDocumentedSymbols(body) };
+}
+
+// Pulls the documented symbol names out of an interface section's raw text.
+// Split out from findInterfaceSection() so it can be exercised directly in
+// tests, independent of the filesystem. Two accepted forms, combined into
+// one deduplicated list (see CLAUDE.md, "Design interface sections"):
+//
+//   1. Primary: a fenced ```ts block containing real declarations, e.g.
+//      `interface Foo { ... }` or `function bar(x: X): Y;`. Anchoring on
+//      the declaration keyword at the start of the line — rather than
+//      matching any identifier in the block — is what keeps a *referenced*
+//      type from being mistaken for a *documented* one. In
+//      `class Foo implements Bar`, only `Foo` is extracted: `Bar` is a type
+//      the declaration mentions, not one this block declares, and counting
+//      it would make the check pass a symbol the package does not export —
+//      exactly the false pass this check exists to prevent. Likewise
+//      `function f(x: X): Y` extracts only `f`; `X` and `Y` are referenced
+//      types, not declarations. Only ```ts fences count — a declaration
+//      sitting in a fenced block of another language, or no fence at all,
+//      is not this convention and is not extracted.
+//   2. Accepted shorthand, retained for records still written this way: a
+//      markdown bullet whose first inline-code span is the symbol name,
+//      e.g. `- \`Foo\` — what it is`. Requiring the backtick span to lead a
+//      bullet — rather than matching any backtick-quoted word in the
+//      section's prose — keeps a sentence that happens to mention another
+//      `Identifier` from being misread as a documented export.
+function extractDocumentedSymbols(body) {
   const symbols = [];
+
+  const fencePattern = /```ts\b[^\n]*\n([\s\S]*?)```/g;
+  const declPattern =
+    /^\s*(?:export\s+)?(?:interface|type|class|function|const|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm;
+  let fenceMatch;
+  while ((fenceMatch = fencePattern.exec(body)) !== null) {
+    const code = fenceMatch[1];
+    let m;
+    while ((m = declPattern.exec(code)) !== null) symbols.push(m[1]);
+  }
+
+  const bulletPattern = /^\s*[-*]\s*`([A-Za-z_$][A-Za-z0-9_$]*)`/gm;
   let m;
   while ((m = bulletPattern.exec(body)) !== null) symbols.push(m[1]);
 
-  return { file: path.relative(REPO_ROOT, file), symbols: [...new Set(symbols)] };
+  return [...new Set(symbols)];
 }
 
 function main() {
@@ -261,4 +294,11 @@ function main() {
   console.log('Design interface check passed.');
 }
 
-main();
+// `require.main` guard so the extraction logic can be unit tested (see
+// scripts/check-design-interfaces.test.js) without running the full CLI,
+// which reads the whole repo tree and calls process.exit().
+if (require.main === module) {
+  main();
+}
+
+module.exports = { extractDocumentedSymbols };
