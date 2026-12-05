@@ -12,6 +12,10 @@ concurrency — the receiver has to be fast, a handler has to be allowed to be s
 It contains **no business logic** (handlers are injected, exactly as in core) and **no AWS
 SDK** (the one thing it writes goes through an injected function).
 
+**[Design review: structure, public interface, and flow](design/00-design-review.md)**
+— the public interface, class diagram, and per-message sequence diagram that a reviewer can
+read instead of the code.
+
 ## Wiring one up
 
 ```ts
