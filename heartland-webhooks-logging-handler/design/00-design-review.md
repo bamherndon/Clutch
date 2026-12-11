@@ -31,7 +31,6 @@ rather than in any business behaviour:
 
 ## b) Public interfaces
 
-<!-- interfaces:start -->
 
 Everything exported from `src/index.ts` — two classes, nothing else. Neither
 takes a constructor argument, so there is no **incoming interfaces** section
@@ -54,6 +53,12 @@ interface WebhookOutcome {
   details?: Record<string, unknown>;
 }
 ```
+
+<!-- interfaces:start -->
+
+The fence opens here rather than at the top of (b): the block above declares
+types this package *consumes*, and the checked region must contain only what
+`src/index.ts` actually exports.
 
 ### b.b) Contract of the component
 
