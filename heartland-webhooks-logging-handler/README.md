@@ -1,5 +1,8 @@
 # heartland-webhooks-logging-handler
 
+**Design review:** [`design/00-design-review.md`](design/00-design-review.md) — public
+interface, class diagram, and sequence diagram for this package.
+
 A `TransactionHandler` + `ItemHandler` pair that logs the *shape* of the Heartland record it
 is given, and never the record. It is the first real handler in Clutch, and it exists to
 answer one question nothing else can yet: **does `Ticket` describe what Heartland actually
